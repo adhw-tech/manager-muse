@@ -1,0 +1,376 @@
+package com.adit.managermuse
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.adit.managermuse.model.HARNESS_LIST
+import com.adit.managermuse.model.Harness
+import com.adit.managermuse.model.typeLabel
+import com.adit.managermuse.ui.theme.ManagerMuseTheme
+import com.adit.managermuse.ui.theme.MmAccent
+import com.adit.managermuse.ui.theme.MmBackground
+import com.adit.managermuse.ui.theme.MmHighlight
+import com.adit.managermuse.ui.theme.MmPanel
+import com.adit.managermuse.ui.theme.MmPanelBorder
+import com.adit.managermuse.ui.theme.MmTextSecondary
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            ManagerMuseTheme {
+                ManagerMuseApp()
+            }
+        }
+    }
+}
+
+/** B1: rangka aplikasi saja — daftar harness + navigasi + tema hijau.
+ *  Chat asli tiap harness dibangun di B2-B6. */
+@Composable
+fun ManagerMuseApp() {
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected = HARNESS_LIST.firstOrNull { it.id == selectedId }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MmBackground
+    ) {
+        BoxWithConstraints {
+            val isWide = maxWidth >= 600.dp
+            if (isWide) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    HarnessListPane(
+                        selectedId = selectedId,
+                        onSelect = { selectedId = it },
+                        modifier = Modifier
+                            .weight(0.38f)
+                            .fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(0.62f)
+                            .fillMaxSize()
+                    ) {
+                        when {
+                            selectedId == "poolchat" -> PoolChatPlaceholder()
+                            selected != null -> ChatPlaceholder(harness = selected, onBack = null)
+                            else -> EmptyChatPlaceholder()
+                        }
+                    }
+                }
+            } else {
+                when {
+                    selectedId == "poolchat" -> PoolChatPlaceholder(onBack = { selectedId = null })
+                    selected != null -> ChatPlaceholder(
+                        harness = selected,
+                        onBack = { selectedId = null }
+                    )
+                    else -> HarnessListPane(
+                        selectedId = selectedId,
+                        onSelect = { selectedId = it },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HarnessListPane(
+    selectedId: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(MmBackground)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Text(
+            text = "Manager Muse",
+            style = MaterialTheme.typography.headlineLarge,
+            color = MmHighlight
+        )
+        Text(
+            text = "7 harness, 1 aplikasi.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MmTextSecondary
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Baris Pool Chat — di atas daftar harness, sesuai PRD.
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MmAccent, RoundedCornerShape(12.dp))
+                .clickable { onSelect("poolchat") },
+            shape = RoundedCornerShape(12.dp),
+            color = MmPanel
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AvatarBox(text = "P", selected = selectedId == "poolchat")
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "Pool Chat",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Grup Adit + 3 Muse aktif",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MmTextSecondary
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        LazyColumn {
+            items(HARNESS_LIST) { harness ->
+                HarnessRow(
+                    harness = harness,
+                    selected = selectedId == harness.id,
+                    onClick = { onSelect(harness.id) }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun HarnessRow(harness: Harness, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (selected) Modifier.border(1.dp, MmAccent, RoundedCornerShape(12.dp)) else Modifier)
+            .clickable { onClick() },
+        shape = RoundedCornerShape(12.dp),
+        color = MmPanel
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AvatarBox(text = harness.initial, selected = selected)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "%02d  %s".format(harness.number, harness.name),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "${typeLabel(harness.type)} · ${harness.status}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MmTextSecondary
+                )
+            }
+            StatusDot(online = harness.isOnline)
+        }
+    }
+}
+
+@Composable
+fun AvatarBox(text: String, selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (selected) MmAccent else MmPanelBorder),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MmBackground
+        )
+    }
+}
+
+@Composable
+fun StatusDot(online: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(12.dp)
+            .clip(CircleShape)
+            .background(if (online) MmHighlight else MmTextSecondary)
+    )
+}
+
+@Composable
+fun ChatPlaceholder(harness: Harness, onBack: (() -> Unit)?) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MmBackground)
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.Filled.ArrowBack,
+                        contentDescription = "Kembali ke daftar"
+                    )
+                }
+            }
+            AvatarBox(text = harness.initial, selected = false)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = harness.name,
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = "${typeLabel(harness.type)} · ${harness.status}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MmTextSecondary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "Chat ${harness.name} akan dibangun di tahap berikutnya.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = "B1 hanya rangka: daftar, navigasi, dan tema. " +
+                "WebView Muse (B2-B3), Hermes (B4), Custom (B5), " +
+                "dan Pool Chat (B6) menyusul per tahap.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MmTextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = "",
+                onValueChange = {},
+                enabled = false,
+                placeholder = { Text("Ketik pesan… (tahap B2–B6)") },
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            IconButton(onClick = {}, enabled = false) {
+                Icon(
+                    imageVector = Icons.Filled.Send,
+                    contentDescription = "Kirim"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PoolChatPlaceholder(onBack: (() -> Unit)? = null) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MmBackground)
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.Filled.ArrowBack,
+                        contentDescription = "Kembali ke daftar"
+                    )
+                }
+            }
+            AvatarBox(text = "P", selected = false)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(text = "Pool Chat", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "Adit + Voyager + Coco + Hawaw",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MmTextSecondary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "Ruangan grup dibangun di tahap B6.",
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            text = "Satu perintah dibaca 3 Muse, batas 2 putaran, tombol Stop.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MmTextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+        )
+    }
+}
+
+@Composable
+fun EmptyChatPlaceholder() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MmBackground)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Pilih harness di daftar kiri untuk membuka chatnya.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MmTextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
+}
