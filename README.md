@@ -15,6 +15,7 @@ Satu APK Android untuk 7 harness: 5 slot Muse (Voyager, Coco, Hawaw aktif +
 |---:|---|
 | B1 | Rangka: daftar 7 harness, navigasi portrait/landscape, tema hijau |
 | B2 | WebView per slot Muse dengan profil terpisah (SELESAI kode, belum ada APK B2) |
+| B2.1 | Perbaikan Back + blank putih: Back kembali ke daftar (mundur WebView dulu kalau bisa), AndroidView ganti WebView saat ganti slot, error pemuatan halaman tampil sebagai layar error bukan blank |
 | B3 | Lima slot dengan profil terpisah — GERBANG: 3 akun login bersamaan tanpa saling keluar |
 | B4 | Hermes: chat + kartu persetujuan Setuju/Tolak |
 | B5 | Custom: formulir LLM + Tes Koneksi + chat |
