@@ -11,8 +11,8 @@ android {
         applicationId = "com.adit.managermuse"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2-b2"
+        versionCode = 3
+        versionName = "0.2-b2.1"
     }
 
     buildTypes {
