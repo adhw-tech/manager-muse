@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mm_bg">#0A1F14</color>
+    <color name="mm_panel">#122E20</color>
+    <color name="mm_accent">#22C55E</color>
+    <color name="mm_highlight">#4ADE80</color>
+    <color name="mm_text">#FFFFFF</color>
+    <color name="mm_text_secondary">#A7B8AC</color>
+</resources>

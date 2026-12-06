@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Wajib: parent Theme.MaterialComponents.DayNight.NoActionBar.
+         Tema Material3 DayNight NoActionBar membuat resource processing gagal. -->
+    <style name="Theme.ManagerMuse" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/mm_accent</item>
+        <item name="colorPrimaryDark">@color/mm_bg</item>
+        <item name="colorAccent">@color/mm_highlight</item>
+        <item name="android:windowBackground">@color/mm_bg</item>
+        <item name="android:textColorPrimary">@color/mm_text</item>
+        <item name="android:textColorSecondary">@color/mm_text_secondary</item>
+    </style>
+</resources>
