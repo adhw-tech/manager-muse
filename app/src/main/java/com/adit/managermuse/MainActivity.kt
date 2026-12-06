@@ -2,6 +2,7 @@ package com.adit.managermuse
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,6 +75,23 @@ fun ManagerMuseApp() {
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = HARNESS_LIST.firstOrNull { it.id == selectedId }
     val museWebViewViewModel: MuseWebViewViewModel = viewModel()
+
+    // B2.1: tombol Back sistem. B2 tidak punya BackHandler sama sekali,
+    // jadi Back langsung menutup aplikasi dari mana pun.
+    // - Sedang di layar chat (portrait) / panel chat terbuka (landscape):
+    //   Back pertama mundur di halaman WebView kalau bisa, Back
+    //   berikutnya menutup chat dan kembali ke daftar — BUKAN exit.
+    // - Sudah di daftar: Back baru boleh exit (perilaku bawaan).
+    BackHandler(enabled = selectedId != null) {
+        val harness = selected
+        if (harness != null && harness.type == HarnessType.MUSE &&
+            museWebViewViewModel.manager.canGoBack(harness.id)
+        ) {
+            museWebViewViewModel.manager.goBack(harness.id)
+        } else {
+            selectedId = null
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
