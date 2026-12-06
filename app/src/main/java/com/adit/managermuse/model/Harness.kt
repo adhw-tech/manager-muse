@@ -5,8 +5,10 @@ enum class HarnessType {
     MUSE, HERMES, CUSTOM
 }
 
-/** Satu baris harness di daftar. Status di B1 masih tampilan sesuai PRD;
- *  status login yang sebenarnya baru diisi di tahap B2-B3. */
+/** Satu baris harness di daftar. B2.2: status slot Muse jujur — semua
+ *  "Belum login" sampai nama akun benar-benar terbaca dari halaman
+ *  muse.ai setelah login (lihat MuseWebViewManager.displayNameState).
+ *  Status "Sudah login" di B1-B2.1 hanya teks pajangan, sudah dihapus. */
 data class Harness(
     val id: String,
     val number: Int,
@@ -17,13 +19,16 @@ data class Harness(
     val initial: String
 )
 
-/** Daftar 7 harness sesuai PRD v2. */
+/** Daftar 7 harness sesuai PRD v2.
+ *  B2.2 — slot Muse tidak lagi dinamai Voyager/Coco/Hawaw (permintaan
+ *  Adit 6 Des): tampil sebagai Muse 1..5, dan namanya berganti otomatis
+ *  ke nama panggilan akun Muse yang login di slot itu. */
 val HARNESS_LIST = listOf(
-    Harness("voyager", 1, "Voyager", HarnessType.MUSE, "Sudah login", true, "V"),
-    Harness("coco", 2, "Coco", HarnessType.MUSE, "Sudah login", true, "C"),
-    Harness("hawaw", 3, "Hawaw", HarnessType.MUSE, "Menunggu izin Sari", false, "H"),
-    Harness("cadangan1", 4, "Cadangan 1", HarnessType.MUSE, "Standby", false, "1"),
-    Harness("cadangan2", 5, "Cadangan 2", HarnessType.MUSE, "Standby", false, "2"),
+    Harness("muse1", 1, "Muse 1", HarnessType.MUSE, "Belum login", false, "1"),
+    Harness("muse2", 2, "Muse 2", HarnessType.MUSE, "Belum login", false, "2"),
+    Harness("muse3", 3, "Muse 3", HarnessType.MUSE, "Belum login", false, "3"),
+    Harness("muse4", 4, "Muse 4", HarnessType.MUSE, "Belum login", false, "4"),
+    Harness("muse5", 5, "Muse 5", HarnessType.MUSE, "Belum login", false, "5"),
     Harness("hermes", 6, "Hermes", HarnessType.HERMES, "Belum terhubung", false, "H"),
     Harness("custom", 7, "Custom", HarnessType.CUSTOM, "Belum diatur", false, "C")
 )
