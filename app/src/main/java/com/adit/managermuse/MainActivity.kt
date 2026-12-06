@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.adit.managermuse.claudeweb.MuseChatScreen
+import com.adit.managermuse.claudeweb.MuseWebViewManager
 import com.adit.managermuse.claudeweb.MuseWebViewViewModel
 import com.adit.managermuse.model.HARNESS_LIST
 import com.adit.managermuse.model.Harness
@@ -104,6 +106,7 @@ fun ManagerMuseApp() {
                     HarnessListPane(
                         selectedId = selectedId,
                         onSelect = { selectedId = it },
+                        manager = museWebViewViewModel.manager,
                         modifier = Modifier
                             .weight(0.38f)
                             .fillMaxSize()
@@ -135,6 +138,7 @@ fun ManagerMuseApp() {
                     else -> HarnessListPane(
                         selectedId = selectedId,
                         onSelect = { selectedId = it },
+                        manager = museWebViewViewModel.manager,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -166,7 +170,10 @@ fun HarnessChat(
 fun HarnessListPane(
     selectedId: String?,
     onSelect: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // B2.2: manager dipakai untuk menampilkan nama akun yang sudah login
+    // di tiap slot Muse (null = daftar Hermes/Custom saja, tidak dipakai).
+    manager: MuseWebViewManager? = null
 ) {
     Column(
         modifier = modifier
@@ -217,11 +224,24 @@ fun HarnessListPane(
 
         LazyColumn {
             items(HARNESS_LIST) { harness ->
-                HarnessRow(
-                    harness = harness,
-                    selected = selectedId == harness.id,
-                    onClick = { onSelect(harness.id) }
-                )
+                if (harness.type == HarnessType.MUSE && manager != null) {
+                    // Nama akun dibaca dari halaman slot itu; kalau belum
+                    // login/terbaca, baris tetap "Muse N · Belum login".
+                    val displayName by manager.displayNameState(harness.id)
+                        .collectAsState()
+                    HarnessRow(
+                        harness = harness,
+                        displayName = displayName,
+                        selected = selectedId == harness.id,
+                        onClick = { onSelect(harness.id) }
+                    )
+                } else {
+                    HarnessRow(
+                        harness = harness,
+                        selected = selectedId == harness.id,
+                        onClick = { onSelect(harness.id) }
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
@@ -229,7 +249,24 @@ fun HarnessListPane(
 }
 
 @Composable
-fun HarnessRow(harness: Harness, selected: Boolean, onClick: () -> Unit) {
+fun HarnessRow(
+    harness: Harness,
+    selected: Boolean,
+    onClick: () -> Unit,
+    // B2.2: nama akun yang login di slot Muse ini (null = belum login).
+    // Hermes/Custom tidak memakai ini.
+    displayName: String? = null
+) {
+    // Nama terbaca dari halaman = bukti akun itu login. Kalau belum ada,
+    // tampilkan nama slot ("Muse 1") dan status jujurnya ("Belum login").
+    val shownName = displayName ?: harness.name
+    val shownInitial = displayName?.firstOrNull()?.uppercaseChar()?.toString()
+        ?: harness.initial
+    val statusText = if (harness.type == HarnessType.MUSE) {
+        if (displayName != null) "Muse · Sudah login" else "Muse · Belum login"
+    } else {
+        "${typeLabel(harness.type)} · ${harness.status}"
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -242,15 +279,15 @@ fun HarnessRow(harness: Harness, selected: Boolean, onClick: () -> Unit) {
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AvatarBox(text = harness.initial, selected = selected)
+            AvatarBox(text = shownInitial, selected = selected)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "%02d  %s".format(harness.number, harness.name),
+                    text = "%02d  %s".format(harness.number, shownName),
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "${typeLabel(harness.type)} · ${harness.status}",
+                    text = statusText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MmTextSecondary
                 )
@@ -377,7 +414,7 @@ fun PoolChatPlaceholder(onBack: (() -> Unit)? = null) {
             Column {
                 Text(text = "Pool Chat", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "Adit + Voyager + Coco + Hawaw",
+                    text = "Adit + Muse 1 + Muse 2 + Muse 3",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MmTextSecondary
                 )
