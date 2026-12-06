@@ -1,5 +1,6 @@
 package com.adit.managermuse.claudeweb
 
+import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +53,9 @@ fun MuseChatScreen(
     // diingat per slot sampai Adit menekan "Coba lagi".
     val state = remember(harness.id, retryCount) { manager.prepare(harness.id) }
     val isLoading by manager.loadingState(harness.id).collectAsState()
+    // B2.1: error pemuatan halaman utama, kalau ada — tampil sebagai
+    // layar error, bukan blank putih diam-diam.
+    val loadError by manager.errorState(harness.id).collectAsState()
 
     Column(
         modifier = Modifier
@@ -87,16 +92,53 @@ fun MuseChatScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .background(MmBackground)
         ) {
-            when (state) {
-                is MuseWebViewState.Ready -> AndroidView(
-                    factory = { state.webView },
-                    modifier = Modifier.fillMaxSize()
+            when {
+                // Halaman utama gagal dimuat: tampilkan errornya, jangan blank.
+                state is MuseWebViewState.Ready && loadError != null -> WebViewLoadErrorScreen(
+                    url = MUSE_WEB_URL,
+                    error = loadError!!,
+                    onRetry = { manager.retry(harness.id) }
                 )
-                is MuseWebViewState.Unsupported -> ProfileUnsupportedScreen(
+                state is MuseWebViewState.Ready -> key(state.webView) {
+                    AndroidView(
+                        // B2.1 — penyebab blank yang ditemukan di kode B2:
+                        // factory AndroidView HANYA dipanggil sekali per
+                        // posisi komposisi. Saat Adit pindah slot di
+                        // landscape (atau setelah rotasi), factory tidak
+                        // jalan ulang, jadi WebView lama tetap tampil dan
+                        // slot baru tidak pernah dimuat. key(webView)
+                        // memaksa Compose membuang AndroidView lama dan
+                        // memanggil factory lagi untuk WebView slot baru.
+                        factory = {
+                            (state.webView.parent as? ViewGroup)
+                                ?.removeView(state.webView)
+                            state.webView
+                        },
+                        update = { webView ->
+                            // Kalau WebView ini belum pernah memuat apa pun
+                            // (misalnya load pertama gagal diam-diam di B2),
+                            // muat ulang sekarang — jangan biarkan kosong.
+                            if (webView.url.isNullOrEmpty()) {
+                                webView.loadUrl(MUSE_WEB_URL)
+                            }
+                        },
+                        // Saat AndroidView ini dibuang (pindah slot / rotasi),
+                        // lepas WebView dari parent-nya supaya bisa dipakai
+                        // lagi nanti tanpa "sudah menempel di parent lain".
+                        onRelease = { webView ->
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MmBackground)
+                    )
+                }
+                state is MuseWebViewState.Unsupported -> ProfileUnsupportedScreen(
                     onRetry = { retryCount++ }
                 )
-                is MuseWebViewState.Failed -> WebViewFailedScreen(
+                state is MuseWebViewState.Failed -> WebViewFailedScreen(
                     message = state.message,
                     onRetry = { retryCount++ }
                 )
@@ -141,6 +183,54 @@ private fun ProfileUnsupportedScreen(onRetry: () -> Unit) {
             text = "Jalur cadangan (proses terpisah per slot) diputuskan " +
                 "setelah uji B3 di HP dan tablet Adit. Coba lagi setelah " +
                 "WebView sistem diperbarui.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MmTextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(onClick = onRetry) {
+            Text("Coba lagi")
+        }
+    }
+}
+
+@Composable
+private fun WebViewLoadErrorScreen(url: String, error: String, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MmBackground)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "Halaman Muse gagal dimuat",
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = url,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MmTextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = error,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MmTextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Biasanya karena tidak ada internet, atau muse.ai tidak bisa " +
+                "dibuka dari perangkat ini. Cek internet dulu, lalu coba lagi.",
             style = MaterialTheme.typography.bodyMedium,
             color = MmTextSecondary,
             textAlign = TextAlign.Center,
