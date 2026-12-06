@@ -41,8 +41,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.adit.managermuse.claudeweb.MuseChatScreen
+import com.adit.managermuse.claudeweb.MuseWebViewViewModel
 import com.adit.managermuse.model.HARNESS_LIST
 import com.adit.managermuse.model.Harness
+import com.adit.managermuse.model.HarnessType
 import com.adit.managermuse.model.typeLabel
 import com.adit.managermuse.ui.theme.ManagerMuseTheme
 import com.adit.managermuse.ui.theme.MmAccent
@@ -63,12 +67,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** B1: rangka aplikasi saja — daftar harness + navigasi + tema hijau.
- *  Chat asli tiap harness dibangun di B2-B6. */
+/** B2: rangka B1 + chat slot Muse lewat WebView berprofil terpisah.
+ *  Hermes (B4), Custom (B5), dan Pool Chat (B6) masih placeholder. */
 @Composable
 fun ManagerMuseApp() {
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = HARNESS_LIST.firstOrNull { it.id == selectedId }
+    val museWebViewViewModel: MuseWebViewViewModel = viewModel()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -92,7 +97,11 @@ fun ManagerMuseApp() {
                     ) {
                         when {
                             selectedId == "poolchat" -> PoolChatPlaceholder()
-                            selected != null -> ChatPlaceholder(harness = selected, onBack = null)
+                            selected != null -> HarnessChat(
+                                harness = selected,
+                                museWebViewViewModel = museWebViewViewModel,
+                                onBack = null
+                            )
                             else -> EmptyChatPlaceholder()
                         }
                     }
@@ -100,8 +109,9 @@ fun ManagerMuseApp() {
             } else {
                 when {
                     selectedId == "poolchat" -> PoolChatPlaceholder(onBack = { selectedId = null })
-                    selected != null -> ChatPlaceholder(
+                    selected != null -> HarnessChat(
                         harness = selected,
+                        museWebViewViewModel = museWebViewViewModel,
                         onBack = { selectedId = null }
                     )
                     else -> HarnessListPane(
@@ -112,6 +122,25 @@ fun ManagerMuseApp() {
                 }
             }
         }
+    }
+}
+
+/** Memilih layar chat sesuai jenis harness. Slot Muse memakai WebView
+ *  berprofil terpisah (B2); Hermes/Custom masih placeholder sampai B4/B5. */
+@Composable
+fun HarnessChat(
+    harness: Harness,
+    museWebViewViewModel: MuseWebViewViewModel,
+    onBack: (() -> Unit)?
+) {
+    if (harness.type == HarnessType.MUSE) {
+        MuseChatScreen(
+            harness = harness,
+            manager = museWebViewViewModel.manager,
+            onBack = onBack
+        )
+    } else {
+        ChatPlaceholder(harness = harness, onBack = onBack)
     }
 }
 
@@ -280,9 +309,7 @@ fun ChatPlaceholder(harness: Harness, onBack: (() -> Unit)?) {
             modifier = Modifier.fillMaxWidth()
         )
         Text(
-            text = "B1 hanya rangka: daftar, navigasi, dan tema. " +
-                "WebView Muse (B2-B3), Hermes (B4), Custom (B5), " +
-                "dan Pool Chat (B6) menyusul per tahap.",
+            text = "Hermes (B4), Custom (B5), dan Pool Chat (B6) menyusul per tahap.",
             style = MaterialTheme.typography.bodyMedium,
             color = MmTextSecondary,
             textAlign = TextAlign.Center,
@@ -296,7 +323,7 @@ fun ChatPlaceholder(harness: Harness, onBack: (() -> Unit)?) {
                 value = "",
                 onValueChange = {},
                 enabled = false,
-                placeholder = { Text("Ketik pesan… (tahap B2–B6)") },
+                placeholder = { Text("Ketik pesan… (tahap B4–B6)") },
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
