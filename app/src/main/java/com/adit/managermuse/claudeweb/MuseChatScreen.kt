@@ -56,6 +56,13 @@ fun MuseChatScreen(
     // B2.1: error pemuatan halaman utama, kalau ada — tampil sebagai
     // layar error, bukan blank putih diam-diam.
     val loadError by manager.errorState(harness.id).collectAsState()
+    // B2.2: nama akun yang login di slot ini, dibaca otomatis dari
+    // halaman muse.ai (null = belum login / belum terbaca). Kalau ada,
+    // header memakai nama itu, bukan "Muse 1"..dst.
+    val displayName by manager.displayNameState(harness.id).collectAsState()
+    val shownName = displayName ?: harness.name
+    val shownInitial = displayName?.firstOrNull()?.uppercaseChar()?.toString()
+        ?: harness.initial
 
     Column(
         modifier = Modifier
@@ -74,12 +81,18 @@ fun MuseChatScreen(
                     )
                 }
             }
-            AvatarBox(text = harness.initial, selected = false)
+            AvatarBox(text = shownInitial, selected = false)
             Spacer(modifier = Modifier.width(12.dp))
             Column {
-                Text(text = harness.name, style = MaterialTheme.typography.titleLarge)
+                Text(text = shownName, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "${typeLabel(harness.type)} · ${harness.status}",
+                    // Nama terbaca dari halaman = bukti akun itu login.
+                    // Kalau belum terbaca, status jujur harness ("Belum login").
+                    text = if (displayName != null) {
+                        "${typeLabel(harness.type)} · Sudah login"
+                    } else {
+                        "${typeLabel(harness.type)} · ${harness.status}"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MmTextSecondary
                 )

@@ -3,19 +3,25 @@ package com.adit.managermuse.claudeweb
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 /** Dilempar saat perangkat tidak mendukung profil WebView terpisah. */
 class MultiProfileUnsupportedException(message: String) : Exception(message)
@@ -54,6 +60,12 @@ class MuseWebViewManager(appContext: Context) {
      *  B2 awal tidak punya ini: halaman yang gagal dimuat hanya jadi
      *  blank putih diam-diam tanpa pesan apa pun. */
     private val errorFlows = mutableMapOf<String, MutableStateFlow<String?>>()
+    /** Nama tampilan akun yang login di tiap slot (di memori saja, cukup
+     *  untuk sesi ini). Null = belum ada nama terbaca — slot tetap tampil
+     *  "Muse 1"..dst. Nama HANYA dibaca dari halaman muse.ai lewat
+     *  evaluateJavascript (lihat probePage); tidak pernah ditebak atau
+     *  di-hardcode, dan tidak ada password/cookie yang disalin. */
+    private val displayNameFlows = mutableMapOf<String, MutableStateFlow<String?>>()
 
     /** Benar hanya bila WebView sistem di perangkat ini mendukung
      *  MULTI_PROFILE. Bergantung pada versi Android System WebView yang
@@ -68,6 +80,10 @@ class MuseWebViewManager(appContext: Context) {
     /** Error pemuatan halaman utama per slot (null = tidak ada error). */
     fun errorState(slotId: String): StateFlow<String?> =
         errorFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }.asStateFlow()
+
+    /** Nama tampilan akun yang login di slot ini (null = belum terbaca). */
+    fun displayNameState(slotId: String): StateFlow<String?> =
+        displayNameFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }.asStateFlow()
 
     /** Apakah WebView slot ini bisa mundur satu halaman (untuk tombol Back). */
     fun canGoBack(slotId: String): Boolean = cache[slotId]?.canGoBack() == true
@@ -118,8 +134,13 @@ class MuseWebViewManager(appContext: Context) {
         cache.clear()
         loadingFlows.clear()
         errorFlows.clear()
+        displayNameFlows.clear()
     }
 
+    // @Suppress: setForceDark (jalur fallback B2.2) sudah deprecated di
+    // AndroidX WebKit — dipakai hanya bila ALGORITHMIC_DARKENING tidak
+    // didukung perangkat ini.
+    @Suppress("DEPRECATION")
     private fun createProfiledWebView(slotId: String): WebView {
         val profileName = profileNameForSlot(slotId)
         val webView = WebView(context)
@@ -139,6 +160,10 @@ class MuseWebViewManager(appContext: Context) {
         }
         // Latar gelap tema, bukan putih polos: sebelum halaman selesai
         // dimuat layar tidak terlihat seperti "blank putih" kosong.
+        // BUKTI ini bukan yang menutupi konten: tangkapan layar B2.1
+        // menampilkan area halaman PUTIH, bukan hijau gelap #0A1F14 —
+        // jadi halaman muse.ai sendiri yang mengecat latarnya putih,
+        // warna latar aplikasi di belakangnya tidak pernah terlihat.
         // applicationContext sengaja dipakai (bukan context Activity) karena
         // manager ini hidup di ViewModel yang melewati rotasi layar; memakai
         // context Activity di sini akan bocor. Itu BUKAN penyebab blank —
@@ -150,6 +175,37 @@ class MuseWebViewManager(appContext: Context) {
         // lokal wajib hidup, kalau tidak halaman login tidak jalan.
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
+        // Basis data WebView (IndexedDB) dipakai alur login SPA seperti
+        // muse.ai; aktifkan eksplisit supaya tidak tergantung bawaan.
+        webView.settings.databaseEnabled = true
+        // B2.2 — tema. Tema aplikasi ini DayNight dan HP Adit dalam mode
+        // gelap; WebView bawaan bisa menggelapkan/membalik warna halaman
+        // secara algoritmik (FORCE_DARK_AUTO) saat aplikasi dalam mode
+        // gelap. muse.ai di Chrome tampil GELAP dengan teks putih, di
+        // WebView B2.1 tampil PUTIH tanpa teks — pola yang cocok dengan
+        // halaman yang warnanya diutak-atik WebView. Matikan penggelapan
+        // algoritmik supaya halaman tampil persis seperti yang dirancang
+        // situsnya. Kalau halaman masih putih setelah ini, log probe DOM
+        // di bawah yang membuktikannya (bukan dugaan).
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, false)
+            Log.d(TAG, "[$slotId] penggelapan algoritmik WebView dimatikan")
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(
+                webView.settings,
+                WebSettingsCompat.FORCE_DARK_OFF
+            )
+            Log.d(TAG, "[$slotId] force dark WebView dimatikan (fallback)")
+        }
+        // Chooser login Meta lintas domain (akun Meta/Facebook) butuh
+        // cookie pihak ketiga di WebView ini. Ini hanya izin terima
+        // cookie di WebView slot ini — BUKAN berbagi cookie antar slot:
+        // tiap profil punya penyimpanan cookie sendiri-sendiri.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        // User agent dibiarkan bawaan WebView (berisi "wv") dan dicatat
+        // di log probe — JANGAN dipalsukan jadi Chrome: kalau muse.ai
+        // memang memperlakukan WebView berbeda, pemalsuan hanya
+        // menyembunyikan penyebabnya, bukan memperbaikinya.
         val loading = loadingFlows.getOrPut(slotId) { MutableStateFlow(false) }
         val loadError = errorFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }
         webView.webViewClient = object : WebViewClient() {
@@ -161,6 +217,16 @@ class MuseWebViewManager(appContext: Context) {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 loading.value = false
+                Log.d(TAG, "[$slotId] selesai dimuat url=$url judul=${view?.title}")
+                if (view != null) {
+                    probePage(slotId, view)
+                    // SPA seperti muse.ai baru memasang kontennya setelah
+                    // fetch async; periksa sekali lagi 2 detik kemudian.
+                    Handler(Looper.getMainLooper()).postDelayed(
+                        { probePage(slotId, view) },
+                        2000
+                    )
+                }
             }
 
             // Navigasi tetap di dalam WebView ini, jangan dilempar ke
@@ -211,9 +277,26 @@ class MuseWebViewManager(appContext: Context) {
                     "${errorResponse?.statusCode ?: "?"} saat memuat ${request.url}"
             }
         }
-        // WebChromeClient polos: dialog JavaScript dan judul halaman
-        // tetap jalan tanpa tambahan apa pun.
-        webView.webChromeClient = WebChromeClient()
+        // B2.2 — WebChromeClient mencatat apa yang dilakukan halaman,
+        // supaya tes ADB berikutnya bisa membuktikan penyebab render
+        // putih, bukan menebaknya: pesan console JS (termasuk error),
+        // dan judul halaman setiap kali berubah.
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                consoleMessage?.let {
+                    Log.d(
+                        TAG,
+                        "[$slotId] CONSOLE ${it.messageLevel()}: ${it.message()} " +
+                            "(${it.sourceId()}:${it.lineNumber()})"
+                    )
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                Log.d(TAG, "[$slotId] judul halaman: $title")
+            }
+        }
         if (webView.url == null) {
             webView.loadUrl(MUSE_WEB_URL)
         }
@@ -235,6 +318,46 @@ class MuseWebViewManager(appContext: Context) {
         webView.destroy()
     }
 
+    /** B2.2 — diagnosis render putih + fetch nama akun.
+     *  Membaca DOM halaman lewat evaluateJavascript dan mencatat hasilnya
+     *  ke logcat (tag ManagerMuseWebView, baca dengan
+     *  `adb logcat -s ManagerMuseWebView`). Yang dicatat: judul, panjang
+     *  isi teks body, jumlah anak elemen root, warna latar/teks hasil
+     *  hitung, prefers-color-scheme, user agent, apakah teks login muncul,
+     *  dan kandidat nama akun. Cara bacanya:
+     *  - bodyTextLength 0 / rootChildCount 0 → JS aplikasi tidak memasang
+     *    kontennya sama sekali (gagal mount/fetch), bukan soal warna.
+     *  - DOM ada isinya tapi layar putih → bandingkan bodyBackground
+     *    dengan bodyColor (teks putih di atas latar putih = tidak terlihat).
+     *  - CONSOLE error di log yang sama menunjukkan JS mana yang gagal.
+     */
+    private fun probePage(slotId: String, webView: WebView) {
+        try {
+            webView.evaluateJavascript(PROBE_JS) { result ->
+                Log.d(TAG, "[$slotId] probe DOM: $result")
+                val name = parseCandidateName(result)
+                if (name != null) {
+                    displayNameFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }.value = name
+                    Log.d(TAG, "[$slotId] nama akun terbaca: $name")
+                }
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "[$slotId] probe DOM gagal: ${e.message}")
+        }
+    }
+
+    private fun parseCandidateName(result: String?): String? {
+        if (result.isNullOrBlank() || result == "null") return null
+        return try {
+            val json = JSONObject(result)
+            val name = json.optString("candidateName").trim()
+            if (name.isEmpty()) null else name
+        } catch (e: Exception) {
+            Log.d(TAG, "probe DOM: hasil bukan JSON: $result")
+            null
+        }
+    }
+
     private fun checkMainThread() {
         check(Looper.getMainLooper().isCurrentThread) {
             "MuseWebViewManager hanya boleh dipakai dari thread utama"
@@ -242,6 +365,64 @@ class MuseWebViewManager(appContext: Context) {
     }
 
     companion object {
+        /** Tag logcat untuk semua diagnosis WebView B2.2. */
+        private const val TAG = "ManagerMuseWebView"
+
+        /** JS diagnosis + cari nama akun. Mengembalikan OBJEK (bukan
+         *  string) supaya evaluateJavascript memberi JSON yang bisa
+         *  diparsing langsung. Nama dicari berlapis, paling dapat
+         *  dipercaya dulu:
+         *  1. alt gambar profil — di permukaan Meta, alt foto profil
+         *     adalah nama orangnya;
+         *  2. aria-label / data-testid elemen profil/akun/avatar di
+         *     header/nav;
+         *  3. sapaan "Hi, Nama" / "Halo, Nama" di teks halaman.
+         *  Kandidat disaring: ditolak kalau kosong, terlalu pendek/
+         *  panjang, atau mengandung kata generik halaman (Muse, Learn
+         *  more, Log in, Choose a Meta Account, ...). Kalau tidak ada
+         *  yang cocok, candidateName null dan slot tetap "Muse N" —
+         *  tidak ada nama tebakan, tidak ada hardcode nama akun.
+         *  TIDAK membaca password, token, atau cookie — hanya teks
+         *  nama yang memang tampil di halaman. */
+        private const val PROBE_JS = """(function(){
+  function clean(s){ return (s||'').replace(/\s+/g,' ').trim(); }
+  function plausible(n){
+    if(!n) return null;
+    n = clean(n);
+    if(n.length < 2 || n.length > 50) return null;
+    var bad = ['muse','learn more','log in','choose a meta','use another','sorts your email','sign in','sign up','create account','forgot','continue','message'];
+    var low = n.toLowerCase();
+    for (var i=0;i<bad.length;i++){ if(low.indexOf(bad[i])!==-1) return null; }
+    return n;
+  }
+  var name = null;
+  var imgs = document.querySelectorAll('img[alt]');
+  for (var i=0;i<imgs.length && !name;i++){ name = plausible(imgs[i].getAttribute('alt')); }
+  if(!name){
+    var els = document.querySelectorAll('header [aria-label], nav [aria-label], [data-testid*="profile" i], [data-testid*="account" i], [data-testid*="avatar" i]');
+    for (var j=0;j<els.length && !name;j++){ name = plausible(els[j].getAttribute('aria-label') || els[j].textContent); }
+  }
+  if(!name){
+    var m = document.body ? document.body.innerText.match(/(?:Hi|Halo|Hello)[, ]+([A-Z\u00C0-\u00FF][A-Za-z\u00C0-\u00FF' .-]{1,40})/) : null;
+    if(m) name = plausible(m[1]);
+  }
+  var root = document.getElementById('root') || document.getElementById('__next') || document.body;
+  var cs = document.body ? window.getComputedStyle(document.body) : null;
+  return {
+    title: document.title,
+    url: location.href,
+    bodyTextLength: document.body ? document.body.innerText.length : -1,
+    bodyTextStart: document.body ? clean(document.body.innerText).substring(0, 300) : '',
+    rootChildCount: root ? root.childElementCount : -1,
+    bodyBackground: cs ? cs.backgroundColor : '',
+    bodyColor: cs ? cs.color : '',
+    colorSchemeDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
+    userAgent: navigator.userAgent,
+    hasLoginText: document.body ? /Choose a Meta Account|log in/i.test(document.body.innerText) : false,
+    candidateName: name
+  };
+})()"""
+
         /** Jumlah slot Muse = 5, jadi batas ini praktis tidak pernah
          *  tercapai. Aturan LRU tetap ditulis sesuai arsitektur: yang
          *  paling lama tidak dibuka dilepas dulu bila memori menipis. */
