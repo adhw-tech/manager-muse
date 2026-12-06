@@ -14,7 +14,7 @@ Satu APK Android untuk 7 harness: 5 slot Muse (Voyager, Coco, Hawaw aktif +
 | Tahap | Isi |
 |---:|---|
 | B1 | Rangka: daftar 7 harness, navigasi portrait/landscape, tema hijau |
-| B2 | Gerbang WebView: 1 slot login dan tetap login setelah aplikasi ditutup |
+| B2 | WebView per slot Muse dengan profil terpisah (SELESAI kode, belum ada APK B2) |
 | B3 | Lima slot dengan profil terpisah — GERBANG: 3 akun login bersamaan tanpa saling keluar |
 | B4 | Hermes: chat + kartu persetujuan Setuju/Tolak |
 | B5 | Custom: formulir LLM + Tes Koneksi + chat |
@@ -23,6 +23,18 @@ Satu APK Android untuk 7 harness: 5 slot Muse (Voyager, Coco, Hawaw aktif +
 
 B3 adalah gerbang keputusan. Kalau profil terpisah gagal, berhenti dan coba jalur
 proses terpisah dulu. Jangan lanjut ke B4-B7 sebelum B3 lolos.
+
+## Catatan B2 (jujur)
+
+- Profil terpisah butuh **Android System WebView di perangkat** yang mendukung
+  `MULTI_PROFILE`. Kalau WebView sistemnya lama dan tidak mendukung, slot
+  menampilkan pesan jujur "Slot ini belum bisa dibuka" dan tidak dibuka sama
+  sekali — aplikasi dilarang diam-diam kembali ke profil bersama.
+- WebView dibuat saat slot dibuka saja, disimpan hidup selama aplikasi
+  berjalan, dan dilepas paling lama tidak dipakai dulu bila memori menipis.
+  Sesi login tetap tersimpan di profil tiap slot.
+- B2 belum membuktikan apa pun soal login bersamaan. Bukti itu baru di B3:
+  3 akun login bersamaan di HP Adit tanpa saling keluar, setelah APK B2 ada.
 
 ## Aturan keamanan
 
