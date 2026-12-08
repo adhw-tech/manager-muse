@@ -209,10 +209,20 @@ class MuseWebViewManager(appContext: Context) {
         // cookie di WebView slot ini — BUKAN berbagi cookie antar slot:
         // tiap profil punya penyimpanan cookie sendiri-sendiri.
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
-        // User agent dibiarkan bawaan WebView (berisi "wv") dan dicatat
-        // di log probe — JANGAN dipalsukan jadi Chrome: kalau muse.ai
-        // memang memperlakukan WebView berbeda, pemalsuan hanya
-        // menyembunyikan penyebabnya, bukan memperbaikinya.
+        // B2.5 — 8 Des probe membuktikan muse.ai memperlakukan
+        // WebView berbeda: UA bawaan berisi "; wv", halaman gagal
+        // hydration (React #418), wadah #__next tidak ada, <html>
+        // tingginya 0 — padahal DOM lengkap dan di Chrome HP yang
+        // sama halaman jalan. Jadi UA diubah jadi Chrome (mesin
+        // sama, Chrome 158): buang penanda "; wv" dan "Version/4.0"
+        // saja. Ini BUKAN menyembunyikan penyebab — penyebabnya
+        // sudah terbukti (situs membedakan WebView), dan ini
+        // perbaikannya. Probe tetap mencatat UA hasil ubahan.
+        val defaultUa = webView.settings.userAgentString
+        webView.settings.userAgentString = defaultUa
+            .replace("; wv", "")
+            .replace(" Version/4.0", "")
+        Log.d(TAG, "[$slotId] user agent diubah ke Chrome")
         val loading = loadingFlows.getOrPut(slotId) { MutableStateFlow(false) }
         val loadError = errorFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }
         webView.webViewClient = object : WebViewClient() {
