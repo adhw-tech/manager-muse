@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -66,6 +67,12 @@ class MuseWebViewManager(appContext: Context) {
      *  evaluateJavascript (lihat probePage); tidak pernah ditebak atau
      *  di-hardcode, dan tidak ada password/cookie yang disalin. */
     private val displayNameFlows = mutableMapOf<String, MutableStateFlow<String?>>()
+    /** B2.3 — pewaktu batas muat per slot: kalau onPageFinished tidak
+     *  jalan dalam 10 detik, probe tetap dijalankan paksa supaya isi DOM
+     *  ketahuan (bukti 8 Des: 4x muat, 0x selesai, probe tidak pernah
+     *  jalan). Disimpan per slot supaya bisa dibatalkan saat halaman
+     *  akhirnya selesai dimuat. */
+    private val loadTimeoutRunnables = mutableMapOf<String, Runnable>()
 
     /** Benar hanya bila WebView sistem di perangkat ini mendukung
      *  MULTI_PROFILE. Bergantung pada versi Android System WebView yang
@@ -213,10 +220,28 @@ class MuseWebViewManager(appContext: Context) {
                 loading.value = true
                 // Navigasi baru dimulai: error lama tidak berlaku lagi.
                 loadError.value = null
+                // B2.3 — batas muat 10 detik: kalau onPageFinished tidak
+                // kunjung jalan, catat URL saat itu dan jalankan probe
+                // paksa. Tanpa ini, halaman yang nyangkut diam-diam
+                // (bukti 8 Des: 4x muat, 0x selesai) tidak meninggalkan
+                // jejak sama sekali.
+                val handler = Handler(Looper.getMainLooper())
+                loadTimeoutRunnables[slotId]?.let { handler.removeCallbacks(it) }
+                val timeout = Runnable {
+                    if (loadingFlows[slotId]?.value == true && view != null) {
+                        Log.d(TAG, "[$slotId] TIMEOUT 10 detik: onPageFinished tidak jalan, url sekarang=${view.url}")
+                        probePage(slotId, view)
+                    }
+                }
+                loadTimeoutRunnables[slotId] = timeout
+                handler.postDelayed(timeout, 10_000)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 loading.value = false
+                loadTimeoutRunnables.remove(slotId)?.let {
+                    Handler(Looper.getMainLooper()).removeCallbacks(it)
+                }
                 Log.d(TAG, "[$slotId] selesai dimuat url=$url judul=${view?.title}")
                 if (view != null) {
                     probePage(slotId, view)
@@ -275,6 +300,25 @@ class MuseWebViewManager(appContext: Context) {
                 loading.value = false
                 loadError.value = "Server menjawab HTTP " +
                     "${errorResponse?.statusCode ?: "?"} saat memuat ${request.url}"
+            }
+
+            // B2.3 — catat sumber yang dimuat (frame utama + JS/CSS) supaya
+            // ketahuan sumber mana yang nyangkut saat halaman tidak pernah
+            // selesai. Gambar/font dilewati supaya log tidak banjir.
+            override fun onLoadResource(view: WebView, url: String) {
+                val lower = url.lowercase()
+                if (view.url == url || lower.endsWith(".js") || lower.endsWith(".css")) {
+                    Log.d(TAG, "[$slotId] muat sumber: $url")
+                }
+            }
+
+            // B2.3 — kalau renderer WebView mati, catat (sebelumnya diam
+            // saja). Perilaku tetap bawaan: kembalikan false supaya
+            // WebView ditangani sistem seperti biasa.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                Log.d(TAG, "[$slotId] renderer mati: crash=${detail.didCrash()}")
+                loading.value = false
+                return false
             }
         }
         // B2.2 — WebChromeClient mencatat apa yang dilakukan halaman,
@@ -390,7 +434,10 @@ class MuseWebViewManager(appContext: Context) {
     if(!n) return null;
     n = clean(n);
     if(n.length < 2 || n.length > 50) return null;
-    var bad = ['muse','learn more','log in','choose a meta','use another','sorts your email','sign in','sign up','create account','forgot','continue','message'];
+    // B2.3: 'meta' dan nama merek lain ditolak — 8 Des probe salah baca
+    // alt="Meta" dari logo Meta di halaman login, lalu slot 1 tampil
+    // "01 Meta" dan "Sudah login" padahal belum ada yang login.
+    var bad = ['muse','meta','facebook','instagram','whatsapp','google','apple','learn more','log in','choose a meta','use another','sorts your email','sign in','sign up','create account','forgot','continue','message'];
     var low = n.toLowerCase();
     for (var i=0;i<bad.length;i++){ if(low.indexOf(bad[i])!==-1) return null; }
     return n;
