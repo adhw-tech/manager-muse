@@ -394,8 +394,12 @@ class MuseWebViewManager(appContext: Context) {
         if (result.isNullOrBlank() || result == "null") return null
         return try {
             val json = JSONObject(result)
+            // B2.4 — 8 Des probe mengembalikan candidateName JSON null,
+            // optString mengubahnya jadi STRING "null" lalu disimpan
+            // sebagai nama akun ("01 null"). Tolak keduanya.
+            if (json.isNull("candidateName")) return null
             val name = json.optString("candidateName").trim()
-            if (name.isEmpty()) null else name
+            if (name.isEmpty() || name.equals("null", ignoreCase = true)) null else name
         } catch (e: Exception) {
             Log.d(TAG, "probe DOM: hasil bukan JSON: $result")
             null
@@ -466,7 +470,22 @@ class MuseWebViewManager(appContext: Context) {
     colorSchemeDark: window.matchMedia('(prefers-color-scheme: dark)').matches,
     userAgent: navigator.userAgent,
     hasLoginText: document.body ? /Choose a Meta Account|log in/i.test(document.body.innerText) : false,
-    candidateName: name
+    candidateName: name,
+    // B2.4 — keadaan RENDER, bukan cuma isi DOM. B2.3 membuktikan DOM
+    // halaman login lengkap (2860 karakter, judul benar) tapi layar
+    // tetap putih + React error #418 (hydration). Data ini membedakan:
+    // konten tersembunyi/digeser (opacity 0, di luar layar, rect 0)
+    // vs konten ada di layar tapi tidak terlukis.
+    render: (function(){
+      var r = {readyState: document.readyState, innerW: window.innerWidth, innerH: window.innerHeight, scrollW: document.documentElement ? document.documentElement.scrollWidth : -1, scrollH: document.documentElement ? document.documentElement.scrollHeight : -1, scrollX: window.scrollX, scrollY: window.scrollY, fonts: (document.fonts ? document.fonts.status : 'n/a'), visibleCount: 0, centerTag: '', centerText: '', centerRect: '', centerOpacity: '', centerVisibility: '', centerDisplay: '', mainRect: ''};
+      var all = document.querySelectorAll('body *');
+      for (var k=0;k<all.length;k++){ var b = all[k].getBoundingClientRect(); if(b.width>0 && b.height>0) r.visibleCount++; }
+      var el = document.elementFromPoint(Math.floor(window.innerWidth/2), Math.floor(window.innerHeight/2));
+      if(el){ r.centerTag = el.tagName + (el.id ? '#'+el.id : '') + (el.className && typeof el.className==='string' && el.className ? '.'+el.className.split(' ').join('.') : ''); r.centerText = clean(el.textContent).substring(0,120); var cb = el.getBoundingClientRect(); r.centerRect = Math.round(cb.x)+','+Math.round(cb.y)+','+Math.round(cb.width)+'x'+Math.round(cb.height); var ccs = window.getComputedStyle(el); r.centerOpacity = ccs.opacity; r.centerVisibility = ccs.visibility; r.centerDisplay = ccs.display; }
+      var main = document.getElementById('__next') || document.getElementById('root');
+      if(main){ var mb = main.getBoundingClientRect(); r.mainRect = Math.round(mb.x)+','+Math.round(mb.y)+','+Math.round(mb.width)+'x'+Math.round(mb.height); }
+      return r;
+    })()
   };
 })()"""
 
