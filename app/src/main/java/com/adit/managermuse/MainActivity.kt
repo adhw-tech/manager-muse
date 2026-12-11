@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.adit.managermuse.approval.ApprovalScreen
 import com.adit.managermuse.claudeweb.IsolatedMuseActivity
 import com.adit.managermuse.claudeweb.MuseChatScreen
 import com.adit.managermuse.claudeweb.MuseWebViewManager
@@ -133,6 +134,7 @@ fun ManagerMuseApp() {
                             .fillMaxSize()
                     ) {
                         when {
+                            selectedId == "approval" -> ApprovalScreen(onBack = null)
                             selectedId == "poolchat" -> PoolChatPlaceholder()
                             selected != null -> HarnessChat(
                                 harness = selected,
@@ -145,6 +147,7 @@ fun ManagerMuseApp() {
                 }
             } else {
                 when {
+                    selectedId == "approval" -> ApprovalScreen(onBack = { selectedId = null })
                     selectedId == "poolchat" -> PoolChatPlaceholder(onBack = { selectedId = null })
                     selected != null -> HarnessChat(
                         harness = selected,
@@ -213,6 +216,28 @@ fun HarnessListPane(
         TextButton(onClick = onToggleMuseMode) {
             Text(if (legacyMuse) "Mode lama · Ganti ke proses terpisah"
                 else "Proses terpisah · Ganti ke mode lama")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Surface(
+            modifier = Modifier.fillMaxWidth()
+                .border(1.dp, MmAccent, RoundedCornerShape(12.dp))
+                .clickable { onSelect("approval") },
+            shape = RoundedCornerShape(12.dp),
+            color = MmPanel
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AvatarBox(text = "I", selected = selectedId == "approval")
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text("Approval", style = MaterialTheme.typography.titleMedium)
+                    Text("Pemeriksaan izin · 5 slot", style = MaterialTheme.typography.bodyMedium,
+                        color = MmTextSecondary)
+                }
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
 
