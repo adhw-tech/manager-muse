@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -351,9 +352,20 @@ class MuseWebViewManager(appContext: Context) {
                 Log.d(TAG, "[$slotId] judul halaman: $title")
             }
         }
-        if (webView.url == null) {
-            webView.loadUrl(MUSE_WEB_URL)
-        }
+        // Mulai navigasi pertama saat slot sudah memiliki viewport.
+        webView.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                view: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
+            ) {
+                if (right <= left || bottom <= top) return
+                view.removeOnLayoutChangeListener(this)
+                if (webView.url == null) {
+                    Log.d(TAG, "[$slotId] viewport awal: ${view.width}x${view.height}")
+                    webView.loadUrl(MUSE_WEB_URL)
+                }
+            }
+        })
         return webView
     }
 
