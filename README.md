@@ -62,6 +62,33 @@ B2.7 menggabungkan lifecycle WebView B2.6 dengan uji layer hardware,
 pemeriksaan visual-ready saat commit halaman, dan invalidasi gambar saat
 renderer siap. Hasil login tetap menunggu pengujian perangkat.
 
+## B2.8 — Uji WebView native dalam proses terpisah
+
+Uji perangkat B2.7 menunjukkan halaman masih putih dengan tombol Learn more.
+B2.8 membuka setiap slot melalui Activity native yang berjalan di proses Android
+tersendiri. Application mengatur direktori WebView unik sebelum WebView dibuat.
+Profil default dalam tiap proses memakai penyimpanan sendiri. Activity tidak
+memerlukan fitur AndroidX MULTI_PROFILE atau Compose AndroidView.
+
+Mode ini menjadi default. Tombol mode di halaman utama memungkinkan kembali
+ke jalur B2.7; data profil lama tidak dihapus dan tidak disalin.
+Sesi baru menggunakan direktori baru, sehingga login ulang mungkin diperlukan.
+Status login/nama lintas proses belum diimplementasikan; slot menampilkan
+status sesi terpisah tanpa mengklaim akun sudah login. Tampilan landscape mode
+native membuka Activity penuh saat memilih slot.
+
+WebView memakai user agent bawaan, JavaScript dan DOM storage, layer hardware,
+serta dukungan jendela login yang dipicu pengguna. Diagnostik pada header
+menampilkan ukuran viewport, panjang teks DOM, tinggi HTML, dan jumlah error JS
+tanpa isi halaman atau kredensial.
+
+Kriteria uji:
+- Buka Muse 1 di mode default; periksa apakah halaman login tampil normal.
+- Jika tetap putih, ambil tangkapan layar termasuk baris diagnosis di header.
+- Login ke Muse 1, Muse 2, dan Muse 3 menggunakan akun berbeda; kembali dan
+  buka ulang masing-masing, termasuk setelah aplikasi ditutup.
+- Verifikasi mode lama dapat dibuka dan sesi profil sebelumnya tetap tersimpan.
+
 ## Catatan B2 (jujur)
 
 - Profil terpisah butuh **Android System WebView di perangkat** yang mendukung
