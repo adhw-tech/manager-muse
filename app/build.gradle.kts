@@ -11,8 +11,8 @@ android {
         applicationId = "com.adit.managermuse"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.2-b2.7-render-test"
+        versionCode = 10
+        versionName = "0.2-b2.8-native-process"
     }
 
     buildTypes {
