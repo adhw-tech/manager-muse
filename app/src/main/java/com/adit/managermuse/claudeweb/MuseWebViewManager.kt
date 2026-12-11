@@ -177,6 +177,7 @@ class MuseWebViewManager(appContext: Context) {
         // context Activity di sini akan bocor. Itu BUKAN penyebab blank —
         // penyebab blank ada di layar chat (factory AndroidView tidak
         // jalan ulang saat ganti slot + tidak ada penanganan error).
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.setBackgroundColor(Color.parseColor("#0A1F14"))
         // Pengaturan standar saja, supaya perubahan tampilan web Muse
         // tidak langsung merusak aplikasi. JavaScript dan penyimpanan
@@ -246,6 +247,17 @@ class MuseWebViewManager(appContext: Context) {
                 }
                 loadTimeoutRunnables[slotId] = timeout
                 handler.postDelayed(timeout, 10_000)
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (cache.entries.none { it.key == slotId && it.value === view }) return
+                        Log.d(TAG, "[$slotId] siap gambar: ${view.width}x${view.height} " +
+                            "hardware=${view.isHardwareAccelerated} shown=${view.isShown}")
+                        view.postInvalidateOnAnimation()
+                    }
+                })
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
