@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.util.Log
 import android.view.View
@@ -29,6 +31,9 @@ import androidx.core.view.doOnLayout
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.adit.managermuse.ManagerMuseApplication
+import com.adit.managermuse.approval.ApprovalScanner
+import com.adit.managermuse.approval.ApprovalSnapshot
+import com.adit.managermuse.approval.ApprovalSnapshotStore
 
 /** A native WebView in a dedicated application process. Each slot has a fixed
  * storage directory configured by ManagerMuseApplication before creation. */
@@ -41,6 +46,18 @@ abstract class IsolatedMuseActivity(private val slot: Int) : ComponentActivity()
         java.util.WeakHashMap<WebView, Boolean>()
     )
     private var consoleErrors = 0
+    private lateinit var approvalStatus: TextView
+    private val approvalHandler = Handler(Looper.getMainLooper())
+    private var approvalForeground = false
+    private var approvalGeneration = 0
+    private var lastApprovalSnapshot: ApprovalSnapshot? = null
+    private val approvalPoll = object : Runnable {
+        override fun run() {
+            if (!approvalForeground) return
+            scanApproval()
+            approvalHandler.postDelayed(this, 4000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +91,12 @@ abstract class IsolatedMuseActivity(private val slot: Int) : ComponentActivity()
             setPadding(16, 8, 16, 8)
         }
         root.addView(status)
+        approvalStatus = TextView(this).apply {
+            text = "Izin · Menunggu pemeriksaan"
+            setTextColor(Color.parseColor("#A7C4B5"))
+            setPadding(16, 0, 16, 8)
+        }
+        root.addView(approvalStatus)
         browserArea = FrameLayout(this)
         root.addView(browserArea, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -132,7 +155,11 @@ abstract class IsolatedMuseActivity(private val slot: Int) : ComponentActivity()
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 loadFailed = false
-                if (view === mainWebView) consoleErrors = 0
+                if (view === mainWebView) {
+                    consoleErrors = 0
+                    approvalGeneration++
+                    approvalStatus.text = "Izin · Menunggu pemeriksaan"
+                }
                 status.text = "Memuat Muse $slot..."
             }
 
@@ -228,6 +255,35 @@ abstract class IsolatedMuseActivity(private val slot: Int) : ComponentActivity()
         }
     }
 
+    private fun scanApproval() {
+        val view = mainWebView ?: return
+        if (popup != null) {
+            approvalStatus.text = "Izin · Pemeriksaan ditunda saat jendela login terbuka"
+            return
+        }
+        val url = view.url
+        val generation = ++approvalGeneration
+        ApprovalScanner.scan(view) { count ->
+            if (!approvalForeground || generation != approvalGeneration ||
+                mainWebView !== view || popup != null || view.url != url) return@scan
+            approvalStatus.text = when {
+                count == null -> "Izin · Pemeriksaan belum tersedia"
+                count == 0 -> "Izin · Tidak ada kandidat terdeteksi"
+                else -> "Izin · $count kandidat, periksa kartu pada halaman"
+            }
+            if (count != null) {
+                val now = System.currentTimeMillis()
+                val previous = lastApprovalSnapshot
+                if (previous == null || previous.count != count || now - previous.scannedAt >= 15000) {
+                    val snapshot = ApprovalSnapshot(count, now)
+                    if (ApprovalSnapshotStore.write(this, slot, snapshot)) {
+                        lastApprovalSnapshot = snapshot
+                    }
+                }
+            }
+        }
+    }
+
     private fun navigateBack() {
         val current = popup ?: mainWebView
         when {
@@ -255,6 +311,9 @@ abstract class IsolatedMuseActivity(private val slot: Int) : ComponentActivity()
     }
 
     override fun onPause() {
+        approvalForeground = false
+        approvalGeneration++
+        approvalHandler.removeCallbacks(approvalPoll)
         mainWebView?.onPause()
         popup?.onPause()
         if (mainWebView != null) CookieManager.getInstance().flush()
@@ -265,9 +324,15 @@ abstract class IsolatedMuseActivity(private val slot: Int) : ComponentActivity()
         super.onResume()
         mainWebView?.onResume()
         popup?.onResume()
+        approvalForeground = true
+        approvalHandler.removeCallbacks(approvalPoll)
+        approvalHandler.post(approvalPoll)
     }
 
     override fun onDestroy() {
+        approvalForeground = false
+        approvalGeneration++
+        approvalHandler.removeCallbacks(approvalPoll)
         popup?.let { destroyView(it) }
         mainWebView?.let { destroyView(it) }
         popup = null
