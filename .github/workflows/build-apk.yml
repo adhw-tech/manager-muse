@@ -2,7 +2,7 @@ name: Build Manager Muse APK
 
 on:
   push:
-    branches: [ main, fix/muse-first-layout, fix/b2.6-webview-rendering ]
+    branches: [ main, fix/muse-first-layout, fix/b2.6-webview-rendering, feature/b4-approval-monitor ]
   workflow_dispatch:
 
 jobs:
@@ -47,3 +47,74 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+  emulator-smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: manager-muse-apk
+          path: apk
+
+      - name: Prepare official Android emulator
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          MANAGER="$SDK/cmdline-tools/latest/bin"
+          test -x "$MANAGER/sdkmanager"
+          set +o pipefail
+          yes | "$MANAGER/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$MANAGER/sdkmanager" --sdk_root="$SDK" "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/manager-muse-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$MANAGER/avdmanager" create avd --name manager_muse_smoke --package "system-images;android-34;google_apis;x86_64" --path "$ANDROID_AVD_HOME/manager_muse_smoke.avd" --force
+          test -f "$ANDROID_AVD_HOME/manager_muse_smoke.ini"
+          "$SDK/emulator/emulator" -list-avds | grep -Fx manager_muse_smoke
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+
+      - name: Install and smoke-test APK
+        run: |
+          mkdir -p smoke-results
+          emulator -avd manager_muse_smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 2048 > smoke-results/emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          trap 'adb emu kill || true; kill "$EMULATOR_PID" || true' EXIT
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              cat smoke-results/emulator.log
+              exit 1
+            fi
+            if adb devices | grep -q "^emulator-.*[[:space:]]device$"; then
+              break
+            fi
+            sleep 2
+          done
+          adb devices | grep "^emulator-.*[[:space:]]device$"
+          for attempt in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          adb install -r apk/app-debug.apk
+          python3 scripts/android_smoke.py
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: manager-muse-emulator-evidence
+          path: smoke-results/
+          if-no-files-found: warn
+          retention-days: 14

@@ -62,6 +62,24 @@ B2.7 menggabungkan lifecycle WebView B2.6 dengan uji layer hardware,
 pemeriksaan visual-ready saat commit halaman, dan invalidasi gambar saat
 renderer siap. Hasil login tetap menunggu pengujian perangkat.
 
+## B4.1 — Pusat pemeriksaan Approval Muse
+
+B3 dikonfirmasi lolos oleh pengguna pada Motorola, dan B2.8 digabung ke main.
+B4.1 menambahkan menu Approval untuk hasil pemeriksaan lima slot native.
+- Slot memeriksa kandidat kartu izin dari kontrol positif/negatif yang
+  terlihat dan konteks izin, hanya pada dokumen HTTPS Muse.
+- Hasil pemeriksaan terakhir (jumlah kandidat dan waktu) disimpan atomik
+  di perangkat tanpa teks percakapan, kredensial, atau cookie.
+- Pemindaian berlangsung saat Activity slot berada di foreground. Saat
+  slot ditutup, pusat Approval menampilkan snapshot lama dengan timestamp.
+- Pengguna membuka slot untuk memeriksa konteks dan mengambil keputusan
+  langsung pada kartu izin asli Muse.
+- Deteksi bersifat heuristik dan belum diverifikasi pada kartu izin Muse
+  asli; 0 kandidat tidak membuktikan tidak ada permintaan. Mode lama
+  AndroidX tidak dipindai.
+- Auto Approve belum terhubung. Integrasi keputusan dan kategori perlu
+  diuji dengan kartu nyata serta memastikan tindakan berisiko diproses manual.
+
 ## B2.8 — Uji WebView native dalam proses terpisah
 
 Uji perangkat B2.7 menunjukkan halaman masih putih dengan tombol Learn more.
