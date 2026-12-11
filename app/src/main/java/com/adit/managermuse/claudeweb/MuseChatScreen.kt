@@ -19,6 +19,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.core.view.doOnAttach
+import androidx.core.view.doOnLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,6 +101,11 @@ fun MuseChatScreen(
                 )
             }
         }
+        if (state is MuseWebViewState.Ready) {
+            TextButton(onClick = { manager.retry(harness.id) }) {
+                Text("Muat ulang")
+            }
+        }
         if (state is MuseWebViewState.Ready && isLoading) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
@@ -127,15 +135,16 @@ fun MuseChatScreen(
                         factory = {
                             (state.webView.parent as? ViewGroup)
                                 ?.removeView(state.webView)
-                            state.webView
+                            state.webView.also { webView ->
+                                webView.doOnAttach {
+                                    webView.doOnLayout {
+                                        webView.post { manager.startIfNeeded(harness.id, webView) }
+                                    }
+                                }
+                            }
                         },
                         update = { webView ->
-                            // Kalau WebView ini belum pernah memuat apa pun
-                            // (misalnya load pertama gagal diam-diam di B2),
-                            // muat ulang sekarang — jangan biarkan kosong.
-                            if (webView.url.isNullOrEmpty()) {
-                                webView.loadUrl(MUSE_WEB_URL)
-                            }
+                            manager.startIfNeeded(harness.id, webView)
                         },
                         // Saat AndroidView ini dibuang (pindah slot / rotasi),
                         // lepas WebView dari parent-nya supaya bisa dipakai

@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,12 +39,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.adit.managermuse.claudeweb.IsolatedMuseActivity
 import com.adit.managermuse.claudeweb.MuseChatScreen
 import com.adit.managermuse.claudeweb.MuseWebViewManager
 import com.adit.managermuse.claudeweb.MuseWebViewViewModel
@@ -75,6 +78,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ManagerMuseApp() {
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var legacyMuse by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val selectHarness: (String) -> Unit = { id ->
+        val target = HARNESS_LIST.firstOrNull { it.id == id }
+        if (!legacyMuse && target?.type == HarnessType.MUSE) {
+            selectedId = null
+            IsolatedMuseActivity.launch(context, target.number)
+        } else {
+            selectedId = id
+        }
+    }
     val selected = HARNESS_LIST.firstOrNull { it.id == selectedId }
     val museWebViewViewModel: MuseWebViewViewModel = viewModel()
 
@@ -105,7 +119,9 @@ fun ManagerMuseApp() {
                 Row(modifier = Modifier.fillMaxSize()) {
                     HarnessListPane(
                         selectedId = selectedId,
-                        onSelect = { selectedId = it },
+                        onSelect = selectHarness,
+                        legacyMuse = legacyMuse,
+                        onToggleMuseMode = { legacyMuse = !legacyMuse; selectedId = null },
                         manager = museWebViewViewModel.manager,
                         modifier = Modifier
                             .weight(0.38f)
@@ -137,7 +153,9 @@ fun ManagerMuseApp() {
                     )
                     else -> HarnessListPane(
                         selectedId = selectedId,
-                        onSelect = { selectedId = it },
+                        onSelect = selectHarness,
+                        legacyMuse = legacyMuse,
+                        onToggleMuseMode = { legacyMuse = !legacyMuse; selectedId = null },
                         manager = museWebViewViewModel.manager,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -173,7 +191,9 @@ fun HarnessListPane(
     modifier: Modifier = Modifier,
     // B2.2: manager dipakai untuk menampilkan nama akun yang sudah login
     // di tiap slot Muse (null = daftar Hermes/Custom saja, tidak dipakai).
-    manager: MuseWebViewManager? = null
+    manager: MuseWebViewManager? = null,
+    legacyMuse: Boolean = false,
+    onToggleMuseMode: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -190,7 +210,11 @@ fun HarnessListPane(
             style = MaterialTheme.typography.bodyMedium,
             color = MmTextSecondary
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        TextButton(onClick = onToggleMuseMode) {
+            Text(if (legacyMuse) "Mode lama · Ganti ke proses terpisah"
+                else "Proses terpisah · Ganti ke mode lama")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Baris Pool Chat — di atas daftar harness, sesuai PRD.
         Surface(
@@ -213,7 +237,7 @@ fun HarnessListPane(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "Grup Adit + 3 Muse aktif",
+                        text = "Ruang tim · Dalam pengembangan",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MmTextSecondary
                     )
@@ -224,7 +248,7 @@ fun HarnessListPane(
 
         LazyColumn {
             items(HARNESS_LIST) { harness ->
-                if (harness.type == HarnessType.MUSE && manager != null) {
+                if (legacyMuse && harness.type == HarnessType.MUSE && manager != null) {
                     // Nama akun dibaca dari halaman slot itu; kalau belum
                     // login/terbaca, baris tetap "Muse N · Belum login".
                     val displayName by manager.displayNameState(harness.id)
@@ -239,6 +263,7 @@ fun HarnessListPane(
                     HarnessRow(
                         harness = harness,
                         selected = selectedId == harness.id,
+                        isolatedMode = !legacyMuse && harness.type == HarnessType.MUSE,
                         onClick = { onSelect(harness.id) }
                     )
                 }
@@ -255,7 +280,8 @@ fun HarnessRow(
     onClick: () -> Unit,
     // B2.2: nama akun yang login di slot Muse ini (null = belum login).
     // Hermes/Custom tidak memakai ini.
-    displayName: String? = null
+    displayName: String? = null,
+    isolatedMode: Boolean = false
 ) {
     // Nama terbaca dari halaman = bukti akun itu login. Kalau belum ada,
     // tampilkan nama slot ("Muse 1") dan status jujurnya ("Belum login").
@@ -263,7 +289,7 @@ fun HarnessRow(
     val shownInitial = displayName?.firstOrNull()?.uppercaseChar()?.toString()
         ?: harness.initial
     val statusText = if (harness.type == HarnessType.MUSE) {
-        if (displayName != null) "Muse · Sudah login" else "Muse · Belum login"
+        if (isolatedMode) "Muse · Sesi terpisah" else if (displayName != null) "Muse · Sudah login" else "Muse · Belum login"
     } else {
         "${typeLabel(harness.type)} · ${harness.status}"
     }

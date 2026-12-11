@@ -20,13 +20,74 @@ Muse yang login di slot itu (dibaca dari halaman muse.ai).
 | B2.1 | Perbaikan Back + blank putih: Back kembali ke daftar (mundur WebView dulu kalau bisa), AndroidView ganti WebView saat ganti slot, error pemuatan halaman tampil sebagai layar error bukan blank |
 | B2.2 | Diagnosis render putih + nama slot Muse 1..5: log console JS + probe DOM di logcat, penggelapan algoritmik WebView dimatikan, cookie pihak ketiga diizinkan per WebView; slot tampil Muse 1..5 dengan status jujur "Belum login", nama akun ter-login dibaca otomatis dari halaman muse.ai |
 | B3 | Lima slot dengan profil terpisah — GERBANG: 3 akun login bersamaan tanpa saling keluar |
-| B4 | Hermes: chat + kartu persetujuan Setuju/Tolak |
-| B5 | Custom: formulir LLM + Tes Koneksi + chat |
+| B4 | Approval izin dan Auto Approve untuk kategori aman |
+| B5 | Hermes dan Custom LLM: konfigurasi koneksi + chat |
 | B6 | Pool Chat: ruangan grup, label pengirim, batas 2 putaran, Stop |
 | B7 | Halaman detail lengkap, hapus harness, pengaturan |
 
 B3 adalah gerbang keputusan. Kalau profil terpisah gagal, berhenti dan coba jalur
 proses terpisah dulu. Jangan lanjut ke B4-B7 sebelum B3 lolos.
+
+## Roadmap fitur kolaborasi dan manajemen akun
+
+Target pengembangan Manager Muse mengikuti kebutuhan pengguna: lima akun Muse,
+Hermes, dan Custom LLM, dengan tema dan antarmuka Manager Muse sendiri.
+Fitur berikut direncanakan berdasarkan referensi kemampuan Musenatix.
+Status awal: backlog, belum tersedia untuk penggunaan produksi.
+
+| Tahap | Fitur | Kriteria penerimaan |
+|---|---|---|
+| B2.7–B3 | Login Muse dan manajemen sesi | Halaman login tampil; login manual berhasil; minimal 3 akun berbeda tetap login setelah berpindah slot dan membuka ulang aplikasi; 5 slot tersedia |
+| B4 | Approval izin | Kartu permintaan izin menampilkan aksi, akun, kategori, rincian, tombol Setuju/Tolak, dan hasil yang terverifikasi |
+| B4 | Auto Approve | Opt-in per slot dan kategori untuk tindakan aman; permintaan pembayaran, penghapusan data, password, OTP, dan izin berisiko tetap membutuhkan persetujuan sesuai platform; tindakan tidak dikenal membutuhkan review; riwayat keputusan |
+| B5 | Hermes dan Custom LLM | Koneksi dan chat teruji per agen, kunci disimpan aman |
+| B6 | Team Chat | Ruang chat bersama untuk agen yang dipilih, identitas pengirim, batas putaran, Stop, status kirim dan jawaban |
+| B6 | Ruangan divisi | Daftar ruangan dan anggota berbeda per divisi, pembatasan distribusi pesan sesuai anggota |
+| B6 | Mention @nama | Autocomplete nama, pengiriman ke agen yang dituju, gaya visual mention |
+| B6 | Polling | Pertanyaan, opsi, pencatatan suara per anggota, hasil dan status polling |
+| B7 | Stok konten | Tugas, lampiran, penanggung jawab, status draft, menunggu ACC, disetujui, dijadwalkan, tayang |
+| B7 | Transfer dan daftar skill | Katalog paket dan versi, pratinjau dan unduh paket, riwayat transfer, pemasangan melalui mekanisme resmi agen bila tersedia |
+| B7 | Statistik aktivitas | Jumlah aktivitas per anggota dan ringkasan tujuh hari dari kejadian tercatat |
+| B8 | Proxy manual | Konfigurasi koneksi global; per akun jika isolasi jaringan mendukungnya, tes sambungan, kredensial terlindungi |
+| B8 | Status VPN dan cek IP | Indikator VPN sistem dan IP keluar melalui permintaan jaringan yang diinisiasi pengguna |
+| B8 | Update dalam aplikasi | Cek versi dari GitHub Releases; unduh APK resmi yang cocok dengan paket dan tanda tangan; pengguna menyetujui instalasi Android |
+
+Integrasi pengiriman pesan, approval, dan transfer skill memerlukan mekanisme
+yang didukung oleh masing-masing agen. Uji pengiriman dan respons aktual
+sebelum mengklaim integrasi bekerja. Proxy per akun memerlukan uji isolasi;
+jika diperlukan gunakan proses WebView terpisah. Jangan gunakan koneksi
+untuk menghindari batas akses layanan.
+
+B2.7 menggabungkan lifecycle WebView B2.6 dengan uji layer hardware,
+pemeriksaan visual-ready saat commit halaman, dan invalidasi gambar saat
+renderer siap. Hasil login tetap menunggu pengujian perangkat.
+
+## B2.8 — Uji WebView native dalam proses terpisah
+
+Uji perangkat B2.7 menunjukkan halaman masih putih dengan tombol Learn more.
+B2.8 membuka setiap slot melalui Activity native yang berjalan di proses Android
+tersendiri. Application mengatur direktori WebView unik sebelum WebView dibuat.
+Profil default dalam tiap proses memakai penyimpanan sendiri. Activity tidak
+memerlukan fitur AndroidX MULTI_PROFILE atau Compose AndroidView.
+
+Mode ini menjadi default. Tombol mode di halaman utama memungkinkan kembali
+ke jalur B2.7; data profil lama tidak dihapus dan tidak disalin.
+Sesi baru menggunakan direktori baru, sehingga login ulang mungkin diperlukan.
+Status login/nama lintas proses belum diimplementasikan; slot menampilkan
+status sesi terpisah tanpa mengklaim akun sudah login. Tampilan landscape mode
+native membuka Activity penuh saat memilih slot.
+
+WebView memakai user agent bawaan, JavaScript dan DOM storage, layer hardware,
+serta dukungan jendela login yang dipicu pengguna. Diagnostik pada header
+menampilkan ukuran viewport, panjang teks DOM, tinggi HTML, dan jumlah error JS
+tanpa isi halaman atau kredensial.
+
+Kriteria uji:
+- Buka Muse 1 di mode default; periksa apakah halaman login tampil normal.
+- Jika tetap putih, ambil tangkapan layar termasuk baris diagnosis di header.
+- Login ke Muse 1, Muse 2, dan Muse 3 menggunakan akun berbeda; kembali dan
+  buka ulang masing-masing, termasuk setelah aplikasi ditutup.
+- Verifikasi mode lama dapat dibuka dan sesi profil sebelumnya tetap tersimpan.
 
 ## Catatan B2 (jujur)
 
