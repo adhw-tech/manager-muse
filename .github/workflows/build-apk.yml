@@ -2,7 +2,7 @@ name: Build Manager Muse APK
 
 on:
   push:
-    branches: [ main, fix/muse-first-layout, fix/b2.6-webview-rendering ]
+    branches: [ main, fix/muse-first-layout, fix/b2.6-webview-rendering, feature/b4-approval-monitor ]
   workflow_dispatch:
 
 jobs:
