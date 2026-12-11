@@ -74,6 +74,36 @@ class MuseWebViewManager(appContext: Context) {
      *  jalan). Disimpan per slot supaya bisa dibatalkan saat halaman
      *  akhirnya selesai dimuat. */
     private val loadTimeoutRunnables = mutableMapOf<String, Runnable>()
+    private val startedSlots = mutableSetOf<String>()
+    private var visualRequestId = 0L
+
+    fun startIfNeeded(slotId: String, webView: WebView) {
+        checkMainThread()
+        if (cache[slotId] !== webView || !webView.isAttachedToWindow ||
+            webView.width <= 0 || webView.height <= 0) return
+        if (!startedSlots.add(slotId)) return
+        loadingFlows.getOrPut(slotId) { MutableStateFlow(false) }.value = true
+        Log.d(TAG, "[$slotId] initial load size=${webView.width}x${webView.height}")
+        webView.loadUrl(MUSE_WEB_URL)
+    }
+
+    private fun cancelTimeout(slotId: String) {
+        loadTimeoutRunnables.remove(slotId)?.let {
+            Handler(Looper.getMainLooper()).removeCallbacks(it)
+        }
+    }
+
+    private fun checkVisualState(slotId: String, view: WebView) {
+        if (cache[slotId] !== view || !view.isAttachedToWindow) return
+        view.postVisualStateCallback(++visualRequestId, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (cache[slotId] === view) {
+                    Log.d(TAG, "[$slotId] visual-ready id=$requestId size=${view.width}x${view.height} hardware=${view.isHardwareAccelerated} shown=${view.isShown}")
+                    view.postInvalidateOnAnimation()
+                }
+            }
+        })
+    }
 
     /** Benar hanya bila WebView sistem di perangkat ini mendukung
      *  MULTI_PROFILE. Bergantung pada versi Android System WebView yang
@@ -108,9 +138,12 @@ class MuseWebViewManager(appContext: Context) {
     fun retry(slotId: String) {
         checkMainThread()
         val webView = cache[slotId] ?: return
+        cancelTimeout(slotId)
+        webView.stopLoading()
+        startedSlots.remove(slotId)
+        loadingFlows.getOrPut(slotId) { MutableStateFlow(false) }.value = false
         errorFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }.value = null
-        loadingFlows.getOrPut(slotId) { MutableStateFlow(false) }.value = true
-        webView.loadUrl(MUSE_WEB_URL)
+        startIfNeeded(slotId, webView)
     }
 
     /**
@@ -138,8 +171,11 @@ class MuseWebViewManager(appContext: Context) {
      *  Profil dan sesi login tetap tersimpan di penyimpanan aplikasi. */
     fun destroyAll() {
         checkMainThread()
-        cache.values.toList().forEach { destroyWebView(it) }
+        loadTimeoutRunnables.keys.toList().forEach { cancelTimeout(it) }
+        val views = cache.values.toList()
         cache.clear()
+        startedSlots.clear()
+        views.forEach { destroyWebView(it) }
         loadingFlows.clear()
         errorFlows.clear()
         displayNameFlows.clear()
@@ -177,6 +213,7 @@ class MuseWebViewManager(appContext: Context) {
         // context Activity di sini akan bocor. Itu BUKAN penyebab blank —
         // penyebab blank ada di layar chat (factory AndroidView tidak
         // jalan ulang saat ganti slot + tidak ada penanganan error).
+        // Pertahankan layer hardware untuk WebView slot (B2.7).
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webView.setBackgroundColor(Color.parseColor("#0A1F14"))
         // Pengaturan standar saja, supaya perubahan tampilan web Muse
@@ -225,6 +262,9 @@ class MuseWebViewManager(appContext: Context) {
             .replace("; wv", "")
             .replace(" Version/4.0", "")
         Log.d(TAG, "[$slotId] user agent diubah ke Chrome")
+        webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            webView.post { startIfNeeded(slotId, webView) }
+        }
         val loading = loadingFlows.getOrPut(slotId) { MutableStateFlow(false) }
         val loadError = errorFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }
         webView.webViewClient = object : WebViewClient() {
@@ -241,8 +281,10 @@ class MuseWebViewManager(appContext: Context) {
                 loadTimeoutRunnables[slotId]?.let { handler.removeCallbacks(it) }
                 val timeout = Runnable {
                     if (loadingFlows[slotId]?.value == true && view != null) {
-                        Log.d(TAG, "[$slotId] TIMEOUT 10 detik: onPageFinished tidak jalan, url sekarang=${view.url}")
+                        if (cache[slotId] !== view) return@Runnable
+                        Log.d(TAG, "[$slotId] TIMEOUT 10s size=${view.width}x${view.height}")
                         probePage(slotId, view)
+                        checkVisualState(slotId, view)
                     }
                 }
                 loadTimeoutRunnables[slotId] = timeout
@@ -250,14 +292,8 @@ class MuseWebViewManager(appContext: Context) {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String?) {
-                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) {
-                        if (cache.entries.none { it.key == slotId && it.value === view }) return
-                        Log.d(TAG, "[$slotId] siap gambar: ${view.width}x${view.height} " +
-                            "hardware=${view.isHardwareAccelerated} shown=${view.isShown}")
-                        view.postInvalidateOnAnimation()
-                    }
-                })
+                super.onPageCommitVisible(view, url)
+                checkVisualState(slotId, view)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -266,12 +302,13 @@ class MuseWebViewManager(appContext: Context) {
                     Handler(Looper.getMainLooper()).removeCallbacks(it)
                 }
                 Log.d(TAG, "[$slotId] selesai dimuat url=$url judul=${view?.title}")
-                if (view != null) {
+                if (view != null && cache[slotId] === view) {
                     probePage(slotId, view)
+                    checkVisualState(slotId, view)
                     // SPA seperti muse.ai baru memasang kontennya setelah
                     // fetch async; periksa sekali lagi 2 detik kemudian.
                     Handler(Looper.getMainLooper()).postDelayed(
-                        { probePage(slotId, view) },
+                        { if (cache[slotId] === view) probePage(slotId, view) },
                         2000
                     )
                 }
@@ -364,20 +401,7 @@ class MuseWebViewManager(appContext: Context) {
                 Log.d(TAG, "[$slotId] judul halaman: $title")
             }
         }
-        // Mulai navigasi pertama saat slot sudah memiliki viewport.
-        webView.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
-            override fun onLayoutChange(
-                view: View, left: Int, top: Int, right: Int, bottom: Int,
-                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int
-            ) {
-                if (right <= left || bottom <= top) return
-                view.removeOnLayoutChangeListener(this)
-                if (webView.url == null) {
-                    Log.d(TAG, "[$slotId] viewport awal: ${view.width}x${view.height}")
-                    webView.loadUrl(MUSE_WEB_URL)
-                }
-            }
-        })
+        // Initial navigation starts only after the view is attached and laid out.
         return webView
     }
 
@@ -386,6 +410,8 @@ class MuseWebViewManager(appContext: Context) {
             val eldest = cache.entries.firstOrNull() ?: break
             if (eldest.key == exceptSlotId) break
             cache.remove(eldest.key)
+            cancelTimeout(eldest.key)
+            startedSlots.remove(eldest.key)
             destroyWebView(eldest.value)
         }
     }
@@ -412,11 +438,16 @@ class MuseWebViewManager(appContext: Context) {
     private fun probePage(slotId: String, webView: WebView) {
         try {
             webView.evaluateJavascript(PROBE_JS) { result ->
-                Log.d(TAG, "[$slotId] probe DOM: $result")
+                if (cache[slotId] !== webView) return@evaluateJavascript
+                val safe = runCatching { JSONObject(result ?: "{}") }.getOrNull()
+                if (safe != null) {
+                    val render = safe.optJSONObject("render")
+                    Log.d(TAG, "[$slotId] probe bodyLength=${safe.optInt("bodyTextLength", -1)} rootChildren=${safe.optInt("rootChildCount", -1)} viewport=${render?.optInt("innerW")}x${render?.optInt("innerH")} scrollH=${render?.optInt("scrollH")} visible=${render?.optInt("visibleCount")}")
+                }
                 val name = parseCandidateName(result)
                 if (name != null) {
                     displayNameFlows.getOrPut(slotId) { MutableStateFlow<String?>(null) }.value = name
-                    Log.d(TAG, "[$slotId] nama akun terbaca: $name")
+                    Log.d(TAG, "[$slotId] candidate account name detected")
                 }
             }
         } catch (e: Exception) {
@@ -435,7 +466,7 @@ class MuseWebViewManager(appContext: Context) {
             val name = json.optString("candidateName").trim()
             if (name.isEmpty() || name.equals("null", ignoreCase = true)) null else name
         } catch (e: Exception) {
-            Log.d(TAG, "probe DOM: hasil bukan JSON: $result")
+            Log.d(TAG, "probe DOM: invalid JSON")
             null
         }
     }
