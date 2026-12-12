@@ -1,0 +1,162 @@
+name: Interactive Muse Approval Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      phone_tailscale_ip:
+        description: "IPv4 Tailscale HP yang akan mengendalikan emulator (100.x.y.z)"
+        required: true
+        type: string
+      session_minutes:
+        description: "Durasi akses setelah emulator siap"
+        required: true
+        default: "25"
+        type: choice
+        options:
+          - "15"
+          - "25"
+          - "40"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  interactive-test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    concurrency:
+      group: manager-muse-interactive-test
+      cancel-in-progress: false
+    steps:
+      - name: Checkout reviewed workflow
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate session settings
+        env:
+          MUSE_TEST_PEER: ${{ inputs.phone_tailscale_ip }}
+          MUSE_TEST_MINUTES: ${{ inputs.session_minutes }}
+          TS_AUTHKEY: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
+          MUSE_TEST_PASSWORD: ${{ secrets.MUSE_TEST_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import ipaddress, os, re
+          peer = ipaddress.IPv4Address(os.environ["MUSE_TEST_PEER"])
+          assert peer in ipaddress.IPv4Network("100.64.0.0/10"), "Enter the phone's Tailscale IPv4."
+          assert os.environ["MUSE_TEST_MINUTES"] in ("15", "25", "40")
+          assert os.environ["TS_AUTHKEY"].startswith("tskey-auth-"), "Set MUSE_TEST_TS_AUTHKEY."
+          assert re.fullmatch("[A-Za-z0-9]{8}", os.environ["MUSE_TEST_PASSWORD"]), "Set MUSE_TEST_PASSWORD to 8 random alphanumeric characters."
+          PY
+
+      - name: Download reviewed B4.1 debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: manager-muse-apk
+          path: apk
+          run-id: 48899149749
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Prepare Android SDK and private display
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb openbox x11vnc novnc websockify python3-websocket
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          MANAGER="$SDK/cmdline-tools/latest/bin"
+          test -x "$MANAGER/sdkmanager"
+          set +o pipefail
+          yes | "$MANAGER/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$MANAGER/sdkmanager" --sdk_root="$SDK" "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/manager-muse-interactive-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$MANAGER/avdmanager" create avd --name manager_muse_interactive --package "system-images;android-34;google_apis;x86_64" --path "$ANDROID_AVD_HOME/manager_muse_interactive.avd" --force
+          test -f "$ANDROID_AVD_HOME/manager_muse_interactive.ini"
+          "$SDK/emulator/emulator" -list-avds | grep -Fx manager_muse_interactive
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK/emulator" >> "$GITHUB_PATH"
+
+      - name: Connect disposable runner to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
+          hostname: manager-muse-test-${{ github.run_id }}
+          args: --accept-dns=false --accept-routes=false --ssh=false
+          timeout: 2m
+          retry: 1
+
+      - name: Run private interactive Android session
+        env:
+          MUSE_TEST_PEER: ${{ inputs.phone_tailscale_ip }}
+          MUSE_TEST_MINUTES: ${{ inputs.session_minutes }}
+          MUSE_TEST_PASSWORD: ${{ secrets.MUSE_TEST_PASSWORD }}
+        run: |
+          set -euo pipefail
+          private_dir="$RUNNER_TEMP/muse-interactive"
+          mkdir -p "$private_dir"
+          chmod 700 "$private_dir"
+          session_password="$MUSE_TEST_PASSWORD"
+          unset MUSE_TEST_PASSWORD
+          export MUSE_TEST_ADDRESS
+          MUSE_TEST_ADDRESS="$(tailscale ip -4)"
+          test -n "$MUSE_TEST_ADDRESS"
+          ip link show tailscale0 >/dev/null
+          # Only the designated phone can reach the two private endpoints.
+          sudo iptables -I INPUT 1 -i tailscale0 -p tcp -m multiport --dports 6080,6081 ! -s "$MUSE_TEST_PEER" -j DROP
+          # Do not initiate connections to other tailnet devices.
+          sudo iptables -I OUTPUT 1 -o tailscale0 -m conntrack --ctstate NEW -j DROP
+
+          cleanup() {
+            adb emu kill >/dev/null 2>&1 || true
+            for pid in "${VNC_PID:-}" "${NOVNC_PID:-}" "${EMULATOR_PID:-}" "${WM_PID:-}" "${X_PID:-}"; do
+              if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+            done
+            rm -f "$private_dir/vncpass"
+          }
+          trap cleanup EXIT
+          export DISPLAY=:99
+          Xvfb :99 -screen 0 1080x1920x24 -nolisten tcp > "$private_dir/xvfb.log" 2>&1 &
+          X_PID=$!
+          sleep 2
+          openbox > "$private_dir/window-manager.log" 2>&1 &
+          WM_PID=$!
+          emulator -avd manager_muse_interactive -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 2048 > "$private_dir/emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo "Emulator exited during boot."
+              exit 1
+            fi
+            if adb devices | grep -q "^emulator-.*[[:space:]]device$"; then break; fi
+            sleep 2
+          done
+          adb devices | grep "^emulator-.*[[:space:]]device$"
+          for attempt in $(seq 1 90); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
+          adb install -r apk/app-debug.apk
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell input keyevent 82
+          adb shell am start -W -n com.adit.managermuse/.MainActivity
+          x11vnc -storepasswd "$session_password" "$private_dir/vncpass" > "$private_dir/vnc-init.log" 2>&1
+          chmod 600 "$private_dir/vncpass"
+          x11vnc -display :99 -localhost -rfbport 5900 -rfbauth "$private_dir/vncpass" -forever -shared -noxdamage > "$private_dir/vnc.log" 2>&1 &
+          VNC_PID=$!
+          websockify --web=/usr/share/novnc "$MUSE_TEST_ADDRESS:6080" 127.0.0.1:5900 > "$private_dir/novnc.log" 2>&1 &
+          NOVNC_PID=$!
+          sleep 2
+          kill -0 "$VNC_PID"
+          kill -0 "$NOVNC_PID"
+          echo "Private emulator is ready. Use the Tailscale phone to open:"
+          echo "http://$MUSE_TEST_ADDRESS:6081/"
+          MUSE_TEST_PASSWORD="$session_password" /usr/bin/python3 scripts/interactive_approval_probe.py
+          # No authenticated screenshots, browser data, raw logcat or AVD files are uploaded.
