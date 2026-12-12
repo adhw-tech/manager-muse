@@ -171,7 +171,10 @@ def inspect():
 
 def serve():
     address = str(ipaddress.IPv4Address(os.environ["MUSE_TEST_ADDRESS"]))
-    peer = str(ipaddress.IPv4Address(os.environ["MUSE_TEST_PEER"]))
+    peers = {str(ipaddress.IPv4Address(os.environ["MUSE_TEST_PEER"]))}
+    tablet = os.environ.get("MUSE_TEST_TABLET", "")
+    if tablet:
+        peers.add(str(ipaddress.IPv4Address(tablet)))
     password = os.environ["MUSE_TEST_PASSWORD"]
     deadline = time.monotonic() + int(os.environ["MUSE_TEST_MINUTES"]) * 60
     auth = "Basic " + base64.b64encode(("muse:" + password).encode()).decode("ascii")
@@ -187,7 +190,7 @@ def serve():
             pass
 
         def authorized(self):
-            if self.client_address[0] != peer:
+            if self.client_address[0] not in peers:
                 self.send_error(403)
                 return False
             provided = self.headers.get("Authorization", "")

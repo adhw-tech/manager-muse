@@ -7,6 +7,11 @@ on:
         description: "IPv4 Tailscale HP yang akan mengendalikan emulator (100.x.y.z)"
         required: true
         type: string
+      tablet_tailscale_ip:
+        description: "IPv4 Tailscale tablet tambahan (opsional)"
+        required: false
+        type: string
+        default: ""
       preflight_only:
         description: "Uji display emulator lokal tanpa menghubungkan Tailscale"
         required: true
@@ -43,6 +48,7 @@ jobs:
       - name: Validate session settings
         env:
           MUSE_TEST_PEER: ${{ inputs.phone_tailscale_ip }}
+          MUSE_TEST_TABLET: ${{ inputs.tablet_tailscale_ip }}
           MUSE_TEST_MINUTES: ${{ inputs.session_minutes }}
           PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
           TS_AUTHKEY: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
@@ -50,8 +56,11 @@ jobs:
         run: |
           python3 - <<'PY'
           import ipaddress, os
-          peer = ipaddress.IPv4Address(os.environ["MUSE_TEST_PEER"])
-          assert peer in ipaddress.IPv4Network("100.64.0.0/10"), "Enter the phone's Tailscale IPv4."
+          tailnet = ipaddress.IPv4Network("100.64.0.0/10")
+          for address in (os.environ["MUSE_TEST_PEER"], os.environ["MUSE_TEST_TABLET"]):
+              if address:
+                  assert ipaddress.IPv4Address(address) in tailnet, "Enter a valid Tailscale IPv4."
+          assert os.environ["MUSE_TEST_PEER"], "The phone address is required."
           assert os.environ["MUSE_TEST_MINUTES"] in ("15", "25", "40")
           if os.environ["PREFLIGHT_ONLY"] != "true":
               assert os.environ["TS_AUTHKEY"].startswith("tskey-auth-"), "Set MUSE_TEST_TS_AUTHKEY."
@@ -106,6 +115,7 @@ jobs:
       - name: Run emulator with private display
         env:
           MUSE_TEST_PEER: ${{ inputs.phone_tailscale_ip }}
+          MUSE_TEST_TABLET: ${{ inputs.tablet_tailscale_ip }}
           MUSE_TEST_MINUTES: ${{ inputs.session_minutes }}
           PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
           MUSE_TEST_PASSWORD: ${{ secrets.MUSE_TEST_PASSWORD }}
@@ -203,7 +213,13 @@ jobs:
           MUSE_TEST_ADDRESS="$(tailscale ip -4)"
           test -n "$MUSE_TEST_ADDRESS"
           ip link show tailscale0 >/dev/null
-          sudo iptables -I INPUT 1 -i tailscale0 -p tcp -m multiport --dports 6080,6081 ! -s "$MUSE_TEST_PEER" -j DROP
+          sudo iptables -N MUSE_TEST_PEERS
+          sudo iptables -A MUSE_TEST_PEERS -s "$MUSE_TEST_PEER" -j RETURN
+          if [ -n "$MUSE_TEST_TABLET" ] && [ "$MUSE_TEST_TABLET" != "$MUSE_TEST_PEER" ]; then
+            sudo iptables -A MUSE_TEST_PEERS -s "$MUSE_TEST_TABLET" -j RETURN
+          fi
+          sudo iptables -A MUSE_TEST_PEERS -j DROP
+          sudo iptables -I INPUT 1 -i tailscale0 -p tcp -m multiport --dports 6080,6081 -j MUSE_TEST_PEERS
           sudo iptables -I OUTPUT 1 -o tailscale0 -m conntrack --ctstate NEW -j DROP
 
           websockify --web=/usr/share/novnc "$MUSE_TEST_ADDRESS:6080" 127.0.0.1:5900 > "$private_dir/novnc.log" 2>&1 &
