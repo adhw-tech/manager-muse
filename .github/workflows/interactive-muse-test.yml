@@ -85,14 +85,24 @@ jobs:
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           echo "$SDK/emulator" >> "$GITHUB_PATH"
 
+      - name: Install official Tailscale client
+        run: |
+          curl -fsSL https://tailscale.com/install.sh -o "$RUNNER_TEMP/tailscale-install.sh"
+          sh "$RUNNER_TEMP/tailscale-install.sh"
+          sudo systemctl start tailscaled
+
       - name: Connect disposable runner to Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          authkey: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
-          hostname: manager-muse-test-${{ github.run_id }}
-          args: --accept-dns=false --accept-routes=false --ssh=false
-          timeout: 2m
-          retry: 1
+        env:
+          TS_AUTHKEY: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key_file="$(mktemp "$RUNNER_TEMP/muse-ts-key.XXXXXX")"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s' "$TS_AUTHKEY" > "$key_file"
+          unset TS_AUTHKEY
+          sudo tailscale up --auth-key="file:$key_file" --hostname="manager-muse-test-${{ github.run_id }}" --accept-dns=false --accept-routes=false --ssh=false --timeout=2m
+          tailscale ip -4
 
       - name: Run private interactive Android session
         env:
@@ -162,3 +172,11 @@ jobs:
           echo "http://$MUSE_TEST_ADDRESS:6081/"
           MUSE_TEST_PASSWORD="$session_password" /usr/bin/python3 scripts/interactive_approval_probe.py
           # No authenticated screenshots, browser data, raw logcat or AVD files are uploaded.
+
+      - name: Disconnect temporary Tailscale node
+        if: always()
+        run: |
+          if command -v tailscale >/dev/null; then
+            sudo tailscale logout >/dev/null 2>&1 || true
+            sudo systemctl stop tailscaled || true
+          fi
