@@ -7,6 +7,11 @@ on:
         description: "IPv4 Tailscale HP yang akan mengendalikan emulator (100.x.y.z)"
         required: true
         type: string
+      preflight_only:
+        description: "Uji display emulator lokal tanpa menghubungkan Tailscale"
+        required: true
+        type: boolean
+        default: false
       session_minutes:
         description: "Durasi akses setelah emulator siap"
         required: true
@@ -39,6 +44,7 @@ jobs:
         env:
           MUSE_TEST_PEER: ${{ inputs.phone_tailscale_ip }}
           MUSE_TEST_MINUTES: ${{ inputs.session_minutes }}
+          PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
           TS_AUTHKEY: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
           MUSE_TEST_PASSWORD: ${{ secrets.MUSE_TEST_PASSWORD }}
         run: |
@@ -47,10 +53,11 @@ jobs:
           peer = ipaddress.IPv4Address(os.environ["MUSE_TEST_PEER"])
           assert peer in ipaddress.IPv4Network("100.64.0.0/10"), "Enter the phone's Tailscale IPv4."
           assert os.environ["MUSE_TEST_MINUTES"] in ("15", "25", "40")
-          assert os.environ["TS_AUTHKEY"].startswith("tskey-auth-"), "Set MUSE_TEST_TS_AUTHKEY."
-          password = os.environ["MUSE_TEST_PASSWORD"]
-          assert password, "MUSE_TEST_PASSWORD is missing."
-          assert len(password) >= 8 and password.isascii() and password.isprintable(), "MUSE_TEST_PASSWORD needs at least 8 printable ASCII characters."
+          if os.environ["PREFLIGHT_ONLY"] != "true":
+              assert os.environ["TS_AUTHKEY"].startswith("tskey-auth-"), "Set MUSE_TEST_TS_AUTHKEY."
+              password = os.environ["MUSE_TEST_PASSWORD"]
+              assert password, "MUSE_TEST_PASSWORD is missing."
+              assert len(password) >= 8 and password.isascii() and password.isprintable(), "MUSE_TEST_PASSWORD needs at least 8 printable ASCII characters."
           PY
 
       - name: Download reviewed B4.1 debug APK
@@ -68,7 +75,11 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb openbox x11vnc novnc websockify python3-websocket
+          sudo apt-get install -y xvfb openbox x11vnc novnc websockify python3-websocket x11-utils
+          curl -fsSL https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-linux-x86_64-v5.0.1.tar.gz -o "$RUNNER_TEMP/scrcpy.tar.gz"
+          echo "9f969d30cc574816077edecda65719c1c70b0aee1df1ba5fa00779ac07b8fd6e  $RUNNER_TEMP/scrcpy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/scrcpy.tar.gz" -C "$RUNNER_TEMP"
+          test -x "$RUNNER_TEMP/scrcpy-linux-x86_64-v5.0.1/scrcpy"
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           MANAGER="$SDK/cmdline-tools/latest/bin"
           test -x "$MANAGER/sdkmanager"
@@ -86,60 +97,59 @@ jobs:
           echo "$SDK/emulator" >> "$GITHUB_PATH"
 
       - name: Install official Tailscale client
+        if: ${{ !inputs.preflight_only }}
         run: |
           curl -fsSL https://tailscale.com/install.sh -o "$RUNNER_TEMP/tailscale-install.sh"
           sh "$RUNNER_TEMP/tailscale-install.sh"
           sudo systemctl start tailscaled
 
-      - name: Connect disposable runner to Tailscale
-        env:
-          TS_AUTHKEY: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
-        run: |
-          set -euo pipefail
-          umask 077
-          key_file="$(mktemp "$RUNNER_TEMP/muse-ts-key.XXXXXX")"
-          trap 'rm -f "$key_file"' EXIT
-          printf '%s' "$TS_AUTHKEY" > "$key_file"
-          unset TS_AUTHKEY
-          sudo tailscale up --auth-key="file:$key_file" --hostname="manager-muse-test-${{ github.run_id }}" --accept-dns=false --accept-routes=false --ssh=false --timeout=2m
-          tailscale ip -4
-
-      - name: Run private interactive Android session
+      - name: Run emulator with private display
         env:
           MUSE_TEST_PEER: ${{ inputs.phone_tailscale_ip }}
           MUSE_TEST_MINUTES: ${{ inputs.session_minutes }}
+          PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
           MUSE_TEST_PASSWORD: ${{ secrets.MUSE_TEST_PASSWORD }}
+          TS_AUTHKEY: ${{ secrets.MUSE_TEST_TS_AUTHKEY }}
         run: |
           set -euo pipefail
           private_dir="$RUNNER_TEMP/muse-interactive"
           mkdir -p "$private_dir"
           chmod 700 "$private_dir"
+          auth_key="$TS_AUTHKEY"
           session_password="$MUSE_TEST_PASSWORD"
-          unset MUSE_TEST_PASSWORD
-          export MUSE_TEST_ADDRESS
-          MUSE_TEST_ADDRESS="$(tailscale ip -4)"
-          test -n "$MUSE_TEST_ADDRESS"
-          ip link show tailscale0 >/dev/null
-          # Only the designated phone can reach the two private endpoints.
-          sudo iptables -I INPUT 1 -i tailscale0 -p tcp -m multiport --dports 6080,6081 ! -s "$MUSE_TEST_PEER" -j DROP
-          # Do not initiate connections to other tailnet devices.
-          sudo iptables -I OUTPUT 1 -o tailscale0 -m conntrack --ctstate NEW -j DROP
-
+          unset TS_AUTHKEY MUSE_TEST_PASSWORD
+          if [ "$PREFLIGHT_ONLY" = true ]; then
+            session_password="$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+            auth_key=""
+          fi
+          remote_started=false
           cleanup() {
+            exit_code=$?
+            if [ "$exit_code" != 0 ] && [ "$remote_started" = false ]; then
+              for logfile in emulator.log scrcpy.log xvfb.log vnc.log novnc.log; do
+                if [ -f "$private_dir/$logfile" ]; then
+                  echo "Startup diagnostics: $logfile"
+                  tail -n 30 "$private_dir/$logfile"
+                fi
+              done
+            fi
             adb emu kill >/dev/null 2>&1 || true
-            for pid in "${VNC_PID:-}" "${NOVNC_PID:-}" "${EMULATOR_PID:-}" "${WM_PID:-}" "${X_PID:-}"; do
+            for pid in "${VNC_PID:-}" "${NOVNC_PID:-}" "${SCRCPY_PID:-}" "${EMULATOR_PID:-}" "${WM_PID:-}" "${X_PID:-}"; do
               if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
             done
-            rm -f "$private_dir/vncpass"
+            rm -f "$private_dir/vncpass" "$private_dir/ts-key"
           }
           trap cleanup EXIT
           export DISPLAY=:99
           Xvfb :99 -screen 0 1080x1920x24 -nolisten tcp > "$private_dir/xvfb.log" 2>&1 &
           X_PID=$!
           sleep 2
+          xdpyinfo >/dev/null
           openbox > "$private_dir/window-manager.log" 2>&1 &
           WM_PID=$!
-          emulator -avd manager_muse_interactive -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 2048 > "$private_dir/emulator.log" 2>&1 &
+
+          # Use the headless boot mode that already passed the smoke tests.
+          emulator -avd manager_muse_interactive -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 2048 > "$private_dir/emulator.log" 2>&1 &
           EMULATOR_PID=$!
           for attempt in $(seq 1 90); do
             if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
@@ -159,16 +169,49 @@ jobs:
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell input keyevent 82
           adb shell am start -W -n com.adit.managermuse/.MainActivity
+          SDL_RENDER_DRIVER=software "$RUNNER_TEMP/scrcpy-linux-x86_64-v5.0.1/scrcpy" --no-audio --max-size=1200 --window-title="Manager Muse Emulator" > "$private_dir/scrcpy.log" 2>&1 &
+          SCRCPY_PID=$!
+          for attempt in $(seq 1 20); do
+            kill -0 "$SCRCPY_PID"
+            if xwininfo -root -tree | grep -F "Manager Muse Emulator" >/dev/null; then break; fi
+            sleep 1
+          done
+          xwininfo -root -tree | grep -F "Manager Muse Emulator"
           x11vnc -storepasswd "$session_password" "$private_dir/vncpass" > "$private_dir/vnc-init.log" 2>&1
           chmod 600 "$private_dir/vncpass"
           x11vnc -display :99 -localhost -rfbport 5900 -rfbauth "$private_dir/vncpass" -forever -shared -noxdamage > "$private_dir/vnc.log" 2>&1 &
           VNC_PID=$!
+          websockify --web=/usr/share/novnc 127.0.0.1:6080 127.0.0.1:5900 > "$private_dir/novnc.log" 2>&1 &
+          NOVNC_PID=$!
+          curl --retry 5 --retry-connrefused --retry-delay 1 --fail --silent http://127.0.0.1:6080/vnc.html -o /dev/null
+          kill -0 "$VNC_PID"
+          kill -0 "$NOVNC_PID"
+          echo "PASS: Android, Manager Muse, scrcpy, VNC, and noVNC local display."
+          if [ "$PREFLIGHT_ONLY" = true ]; then
+            exit 0
+          fi
+          kill "$NOVNC_PID" 2>/dev/null || true
+          wait "$NOVNC_PID" 2>/dev/null || true
+
+          # Authenticate only after the entire local display is ready.
+          umask 077
+          printf '%s' "$auth_key" > "$private_dir/ts-key"
+          unset auth_key
+          sudo tailscale up --auth-key="file:$private_dir/ts-key" --hostname="manager-muse-test-${{ github.run_id }}" --accept-dns=false --accept-routes=false --ssh=false --timeout=2m
+          rm -f "$private_dir/ts-key"
+          export MUSE_TEST_ADDRESS
+          MUSE_TEST_ADDRESS="$(tailscale ip -4)"
+          test -n "$MUSE_TEST_ADDRESS"
+          ip link show tailscale0 >/dev/null
+          sudo iptables -I INPUT 1 -i tailscale0 -p tcp -m multiport --dports 6080,6081 ! -s "$MUSE_TEST_PEER" -j DROP
+          sudo iptables -I OUTPUT 1 -o tailscale0 -m conntrack --ctstate NEW -j DROP
+
           websockify --web=/usr/share/novnc "$MUSE_TEST_ADDRESS:6080" 127.0.0.1:5900 > "$private_dir/novnc.log" 2>&1 &
           NOVNC_PID=$!
           sleep 2
-          kill -0 "$VNC_PID"
           kill -0 "$NOVNC_PID"
-          echo "Private emulator is ready. Use the Tailscale phone to open:"
+          remote_started=true
+          echo "Private emulator ready:"
           echo "http://$MUSE_TEST_ADDRESS:6081/"
           MUSE_TEST_PASSWORD="$session_password" /usr/bin/python3 scripts/interactive_approval_probe.py
           # No authenticated screenshots, browser data, raw logcat or AVD files are uploaded.
