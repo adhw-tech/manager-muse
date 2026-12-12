@@ -43,12 +43,14 @@ jobs:
           MUSE_TEST_PASSWORD: ${{ secrets.MUSE_TEST_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import ipaddress, os, re
+          import ipaddress, os
           peer = ipaddress.IPv4Address(os.environ["MUSE_TEST_PEER"])
           assert peer in ipaddress.IPv4Network("100.64.0.0/10"), "Enter the phone's Tailscale IPv4."
           assert os.environ["MUSE_TEST_MINUTES"] in ("15", "25", "40")
           assert os.environ["TS_AUTHKEY"].startswith("tskey-auth-"), "Set MUSE_TEST_TS_AUTHKEY."
-          assert re.fullmatch("[A-Za-z0-9]{8}", os.environ["MUSE_TEST_PASSWORD"]), "Set MUSE_TEST_PASSWORD to 8 random alphanumeric characters."
+          password = os.environ["MUSE_TEST_PASSWORD"]
+          assert password, "MUSE_TEST_PASSWORD is missing."
+          assert len(password) >= 8 and password.isascii() and password.isprintable(), "MUSE_TEST_PASSWORD needs at least 8 printable ASCII characters."
           PY
 
       - name: Download reviewed B4.1 debug APK
