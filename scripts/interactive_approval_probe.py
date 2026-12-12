@@ -7,6 +7,9 @@ import ipaddress
 import json
 import os
 import secrets
+import signal
+import re
+from pathlib import Path
 import subprocess
 import time
 import urllib.parse
@@ -118,8 +121,110 @@ def sanitize(value):
     return result
 
 
+def mirror_pid():
+    """Use only the supervisor-managed scrcpy process on this runner."""
+    try:
+        pid_file = Path(os.environ["MUSE_TEST_PRIVATE_DIR"]) / "scrcpy.pid"
+        pid = int(pid_file.read_text().strip())
+        if pid <= 1:
+            return None
+        command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0", 1)[0]
+        if Path(os.fsdecode(command)).name != "scrcpy":
+            return None
+        return pid
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def device_health():
+    """Return coarse state only, without page content or raw Android logs."""
+    report = {
+        "adb": "unavailable",
+        "mirror": "running" if mirror_pid() else "unavailable",
+        "screen": "unknown",
+        "managerProcess": False,
+        "slot1Process": False,
+        "foreground": "unknown",
+        "latestAppCrash": None,
+    }
+    try:
+        if adb("get-state") != "device":
+            return report
+        report["adb"] = "device"
+        report["managerProcess"] = bool(adb("shell", "pidof", PACKAGE).split())
+        report["slot1Process"] = bool(adb("shell", "pidof", PACKAGE + ":muse_slot_1").split())
+        power = adb("shell", "dumpsys", "power")
+        match = re.search(r"mWakefulness=(Awake|Asleep|Dozing|Dreaming)\b", power)
+        if match:
+            report["screen"] = match.group(1).lower()
+        activity = adb("shell", "dumpsys", "activity", "activities")
+        for line in activity.splitlines():
+            if "topResumedActivity" not in line and "mResumedActivity" not in line:
+                continue
+            if PACKAGE + "/.MainActivity" in line:
+                report["foreground"] = "manager"
+            elif "MuseSlot1Activity" in line and PACKAGE in line:
+                report["foreground"] = "muse1"
+            elif PACKAGE in line:
+                report["foreground"] = "other-manager-activity"
+            else:
+                report["foreground"] = "other"
+            break
+
+        # Crash messages can contain credentials or conversation context.
+        # Export only the known process type and exception class.
+        logs = adb("logcat", "-b", "crash", "-d", "-t", "150")
+        lines = logs.splitlines()
+        for index, line in enumerate(lines):
+            if "Process: " + PACKAGE not in line:
+                continue
+            suffix = line.split("Process: " + PACKAGE, 1)[1].split(",", 1)[0].strip()
+            process = "main" if not suffix else "muse-slot" if re.fullmatch(r":muse_slot_[1-5]", suffix) else "other"
+            error_class = None
+            for following in lines[index + 1:index + 5]:
+                match = re.search(r"AndroidRuntime:\s+((?:java|android|kotlin|androidx)\.[A-Za-z0-9_.$]+(?:Exception|Error))\b", following)
+                if match:
+                    error_class = match.group(1)
+                    break
+            report["latestAppCrash"] = {"process": process, "exception": error_class}
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return report
+
+
+def recover_display():
+    """Wake the test device and request a fresh mirror, preserving app storage."""
+    previous = mirror_pid()
+    try:
+        if adb("get-state") != "device":
+            return {"result": "android-unavailable", "health": device_health()}
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        if previous is not None and mirror_pid() == previous:
+            os.kill(previous, signal.SIGTERM)
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            current = mirror_pid()
+            if current is not None and current != previous:
+                return {"result": "mirror-restarted", "health": device_health()}
+            time.sleep(0.5)
+        return {"result": "mirror-restart-pending", "health": device_health()}
+    except (OSError, subprocess.TimeoutExpired):
+        return {"result": "recovery-unavailable", "health": device_health()}
+
+
+def reopen_manager():
+    try:
+        if adb("get-state") != "device":
+            return {"result": "android-unavailable", "health": device_health()}
+        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+        adb("shell", "am", "start", "-W", "--activity-clear-top", "-n", PACKAGE + "/.MainActivity")
+        return {"result": "manager-open-requested", "health": device_health()}
+    except (OSError, subprocess.TimeoutExpired):
+        return {"result": "manager-open-unavailable", "health": device_health()}
+
+
 def inspect():
-    report = {"lastScan": last_scan(), "webView": "unavailable", "controlGroups": []}
+    report = {"lastScan": last_scan(), "webView": "unavailable", "controlGroups": [], "health": device_health()}
     port = None
     try:
         pid = adb("shell", "pidof", PACKAGE + ":muse_slot_1").split()
@@ -210,7 +315,10 @@ def serve():
             Kembali ke halaman ini saat kartu masih terbuka.</p>
             <a href="http://{address}:6080/vnc.html?autoconnect=true&resize=scale" target="_blank" rel="noopener">Buka layar emulator</a>
             <form method="post" action="/inspect"><input type="hidden" name="nonce" value="{nonce}"><button>Periksa kartu sekarang</button></form>
-            <pre>{result}</pre><p>Hasil hanya berisi bentuk kontrol dan label umum.</p>
+            <form method="post" action="/health"><input type="hidden" name="nonce" value="{nonce}"><button>Periksa status emulator</button></form>
+            <form method="post" action="/recover"><input type="hidden" name="nonce" value="{nonce}"><button>Pulihkan layar</button></form>
+            <form method="post" action="/reopen"><input type="hidden" name="nonce" value="{nonce}"><button>Buka ulang Manager Muse</button></form>
+            <pre>{result}</pre><p>Hasil hanya berisi status perangkat, bentuk kontrol, dan label umum.</p>
             <form method="post" action="/finish"><input type="hidden" name="nonce" value="{nonce}"><button>Akhiri sesi emulator</button></form></html>"""
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -241,6 +349,15 @@ def serve():
             if self.path == "/inspect":
                 state["result"] = inspect()
                 print("APPROVAL_PROBE " + json.dumps(state["result"]), flush=True)
+            elif self.path == "/health":
+                state["result"] = device_health()
+                print("EMULATOR_HEALTH " + json.dumps(state["result"]), flush=True)
+            elif self.path == "/recover":
+                state["result"] = recover_display()
+                print("EMULATOR_RECOVERY " + json.dumps(state["result"]), flush=True)
+            elif self.path == "/reopen":
+                state["result"] = reopen_manager()
+                print("EMULATOR_REOPEN " + json.dumps(state["result"]), flush=True)
             elif self.path == "/finish":
                 state["ended"] = True
             else:

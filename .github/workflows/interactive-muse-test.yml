@@ -84,7 +84,7 @@ jobs:
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           sudo apt-get update -qq
-          sudo apt-get install -y xvfb openbox x11vnc novnc websockify python3-websocket x11-utils
+          sudo apt-get install -y xvfb openbox x11vnc novnc websockify python3-websocket x11-utils x11-xserver-utils
           curl -fsSL https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-linux-x86_64-v5.0.1.tar.gz -o "$RUNNER_TEMP/scrcpy.tar.gz"
           echo "9f969d30cc574816077edecda65719c1c70b0aee1df1ba5fa00779ac07b8fd6e  $RUNNER_TEMP/scrcpy.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/scrcpy.tar.gz" -C "$RUNNER_TEMP"
@@ -155,11 +155,14 @@ jobs:
           X_PID=$!
           sleep 2
           xdpyinfo >/dev/null
+          xset s off
+          xset s noblank
+          xset -dpms 2>/dev/null || true
           openbox > "$private_dir/window-manager.log" 2>&1 &
           WM_PID=$!
 
           # Use the headless boot mode that already passed the smoke tests.
-          emulator -avd manager_muse_interactive -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 2048 > "$private_dir/emulator.log" 2>&1 &
+          emulator -avd manager_muse_interactive -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-load -no-snapshot-save -memory 3072 > "$private_dir/emulator.log" 2>&1 &
           EMULATOR_PID=$!
           for attempt in $(seq 1 90); do
             if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
@@ -176,10 +179,13 @@ jobs:
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1"
           adb install -r apk/app-debug.apk
+          adb shell svc power stayon true
+          adb shell settings put system screen_off_timeout 2147483647
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell input keyevent 82
           adb shell am start -W -n com.adit.managermuse/.MainActivity
-          SDL_RENDER_DRIVER=software "$RUNNER_TEMP/scrcpy-linux-x86_64-v5.0.1/scrcpy" --no-audio --max-size=1200 --window-title="Manager Muse Emulator" > "$private_dir/scrcpy.log" 2>&1 &
+          export MUSE_TEST_PRIVATE_DIR="$private_dir"
+          bash scripts/muse_mirror_supervisor.sh "$private_dir" "$RUNNER_TEMP/scrcpy-linux-x86_64-v5.0.1/scrcpy" &
           SCRCPY_PID=$!
           for attempt in $(seq 1 20); do
             kill -0 "$SCRCPY_PID"
@@ -198,6 +204,21 @@ jobs:
           kill -0 "$NOVNC_PID"
           echo "PASS: Android, Manager Muse, scrcpy, VNC, and noVNC local display."
           if [ "$PREFLIGHT_ONLY" = true ]; then
+            /usr/bin/python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          from interactive_approval_probe import recover_display
+          result = recover_display()
+          print("Mirror recovery preflight:", result)
+          assert result["result"] == "mirror-restarted"
+          assert result["health"]["adb"] == "device"
+          assert result["health"]["managerProcess"]
+          PY
+            for attempt in $(seq 1 20); do
+              if xwininfo -root -tree | grep -F "Manager Muse Emulator" >/dev/null; then break; fi
+              sleep 1
+            done
+            xwininfo -root -tree | grep -F "Manager Muse Emulator"
             exit 0
           fi
           kill "$NOVNC_PID" 2>/dev/null || true
